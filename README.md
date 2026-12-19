@@ -4,15 +4,22 @@
   <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/duboislee/antigravity-token-monitor/releases"><img src="https://img.shields.io/github/v/release/duboislee/antigravity-token-monitor?label=release&color=2B7FFF" alt="Release"></a>
+  <img src="https://img.shields.io/static/v1?label=Node.js&message=%3E%3D%2022.13.0&color=339933&logo=nodedotjs&logoColor=white" alt="Node.js >= 22.13.0">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/duboislee/antigravity-token-monitor?color=10B981" alt="MIT License"></a>
+  <a href="https://github.com/duboislee/antigravity-token-monitor/stargazers"><img src="https://img.shields.io/github/stars/duboislee/antigravity-token-monitor?style=social" alt="GitHub Stars"></a>
+</p>
+
 A **100% local, read-only MCP App plugin** for **Google Antigravity** that displays token usage, prompt cache hit rate, TTFT (time to first token), total latency, streaming speed (`tok/s`), and official model quota limits directly inside the Antigravity App — **without modifying `app.asar`, enabling `--remote-debugging-port`, or injecting CDP scripts**.
 
 ## Screenshots
 
-### Dark Theme — Overview (7D & Daily Trend)
-![Dark Theme Overview](assets/dashboard-dark-en.png)
-
 ### 24-Hour Trend with Interactive Hover Tooltip
 ![24-Hour Trend and Tooltip](assets/dashboard-24h-tooltip-en.png)
+
+### Dark Theme — Overview (7D & Daily Trend)
+![Dark Theme Overview](assets/dashboard-dark-en.png)
 
 ### Light Theme
 ![Light Theme Overview](assets/dashboard-light-en.png)
@@ -44,6 +51,14 @@ A **100% local, read-only MCP App plugin** for **Google Antigravity** that displ
 - Optional: `agy` CLI (only used to show official `5h` / weekly quotas; token, cache, and latency metrics work without it)
 
 ## Installation
+
+### One-Click Install via Antigravity
+
+Paste this prompt into Antigravity:
+
+> Install `https://github.com/duboislee/antigravity-token-monitor` into `~/.gemini/config/plugins/token-monitor`, run `npm install --omit=dev`, and refresh the `token-monitor_monitor` MCP server so I can open Token Monitor from the sidebar.
+
+### Manual Install
 
 ```bash
 git clone https://github.com/duboislee/antigravity-token-monitor.git ~/.gemini/config/plugins/token-monitor

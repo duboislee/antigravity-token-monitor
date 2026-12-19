@@ -4,15 +4,22 @@
   <a href="README.md">English</a> | <strong>简体中文</strong>
 </p>
 
+<p align="center">
+  <a href="https://github.com/duboislee/antigravity-token-monitor/releases"><img src="https://img.shields.io/github/v/release/duboislee/antigravity-token-monitor?label=release&color=2B7FFF" alt="Release"></a>
+  <img src="https://img.shields.io/static/v1?label=Node.js&message=%3E%3D%2022.13.0&color=339933&logo=nodedotjs&logoColor=white" alt="Node.js >= 22.13.0">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/duboislee/antigravity-token-monitor?color=10B981" alt="MIT License"></a>
+  <a href="https://github.com/duboislee/antigravity-token-monitor/stargazers"><img src="https://img.shields.io/github/stars/duboislee/antigravity-token-monitor?style=social" alt="GitHub Stars"></a>
+</p>
+
 一款专为 **Google Antigravity** 打造的**本地只读 MCP App 插件**，直接在 Antigravity App 侧边栏 / 右侧面板中查看 Token 调用量、缓存命中率、首字延时（TTFT）、总延时、输出速度（`tok/s`）与官方 `agy` 模型额度——**不修改 `app.asar`、不开启 `--remote-debugging-port`、无 CDP 脚本注入、不读取 OAuth 凭证**。
 
 ## 效果图
 
-### 深色主题 — 7 天总览与按天趋势
-![深色主题总览](assets/dashboard-dark-zh.png)
-
 ### 24 小时趋势与悬停明细卡片
 ![24 小时趋势与悬停提示](assets/dashboard-24h-tooltip-zh.png)
+
+### 深色主题 — 7 天总览与按天趋势
+![深色主题总览](assets/dashboard-dark-zh.png)
 
 ### 浅色主题（自动跟随宿主外观）
 ![浅色主题总览](assets/dashboard-light-zh.png)
@@ -44,6 +51,14 @@
 - 可选：`agy` CLI（仅用于展示官方 `5 小时` / 周限额，未安装时不影响 Token、缓存与延时统计）
 
 ## 安装
+
+### AI 一键安装
+
+直接把下面这段提示词发给 Antigravity：
+
+> 请帮我把 `https://github.com/duboislee/antigravity-token-monitor` 克隆到 `~/.gemini/config/plugins/token-monitor`，运行 `npm install --omit=dev`，并刷新 `token-monitor_monitor` MCP 服务，完成后告诉我如何打开 Token Monitor 看板。
+
+### 手动安装
 
 ```bash
 git clone https://github.com/duboislee/antigravity-token-monitor.git ~/.gemini/config/plugins/token-monitor
