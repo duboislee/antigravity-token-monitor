@@ -1,36 +1,38 @@
 # antigravity-token-monitor
 
-A **100% local, read-only MCP App plugin** for **Google Antigravity** that displays token usage, prompt cache hit rate, TTFT (time to first token), total latency, streaming speed (`tok/s`), and official model quota limits directly inside the Antigravity App—**without modifying `app.asar`, enabling `--remote-debugging-port`, or injecting CDP scripts**.
+<p align="center">
+  <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-一款专为 **Google Antigravity** 打造的**本地只读 MCP App 插件**，直接在 App 侧边栏 / 右侧面板中查看 Token 调用量、缓存命中率、首字延时（TTFT）、总延时、输出速度（`tok/s`）与官方 `agy` 额度。**不修改安装包、不开启远程调试端口、无 CDP 注入、不读取 OAuth 凭证。**
+A **100% local, read-only MCP App plugin** for **Google Antigravity** that displays token usage, prompt cache hit rate, TTFT (time to first token), total latency, streaming speed (`tok/s`), and official model quota limits directly inside the Antigravity App — **without modifying `app.asar`, enabling `--remote-debugging-port`, or injecting CDP scripts**.
 
-## Features / 核心功能
+## Features
 
-- **Official Model Quotas / 官方模型额度**：调用官方只读命令 `agy usage --json` 展示各模型组 `5 小时` / `周限额` 剩余百分比与重置倒计时。
-- **KPI Overview / 核心指标总览**：总 Token 消耗、缓存命中率、缓存读取（命中）、新增输入（未命中）、输出 Token、Cold Prefill（缓存=0）次数、平均 TTFT、平均总延时与加权平均 `tok/s`。
-- **Trend Chart / 趋势图**：支持 `今天`（按小时）、`7 天`、`30 天`、`全部` 切换，原生 SVG 堆叠柱状图（零第三方图表库依赖），悬停查看明细与命中率。
-- **Model Breakdown / 按模型分布**：各模型调用数、总 Token、缓存/输入/输出拆分、均 TTFT、均总延时、`tok/s`、未命中次数与命中率条。
-- **Conversation & Step Details / 会话与逐轮明细**：支持按标题/ID/模型搜索和排序，点击任意会话展开逐轮明细，高亮标记 `Cold`（`cache = 0`）步骤，悬停输出 Token 可见**思考 / 正文与工具**拆分。
-- **Theme-aware Single-file UI / 自适应主题单文件 UI**：基于官方 `@modelcontextprotocol/ext-apps` 构建，自动跟随宿主浅色/深色主题，打包为单个自包含 HTML（无外网请求，符合默认 CSP `default-src 'none'`）。
+- **Official Model Quotas**: Reads `5h` / `weekly` remaining percentages and reset countdowns via the official read-only command `agy usage --json`.
+- **KPI Overview**: Total tokens, prompt cache hit rate, cache read tokens, uncached input tokens, output tokens, cold prefills (`cache = 0`), average TTFT, average total latency, and weighted average streaming speed (`tok/s`).
+- **Trend Chart**: Switch between `Today` (hourly), `7D`, `30D`, and `All`. Built with native inline SVG stacked bars (zero third-party charting libraries) with hover tooltips for exact counts and cache hit rate.
+- **Model Breakdown**: Per-model call count, total tokens, cache/input/output split, average TTFT, average total latency, `tok/s`, cold prefill count, and cache hit rate bar.
+- **Conversation & Step Details**: Search and sort by recency, total tokens, or cold prefills. Expand any conversation to inspect per-step metrics with `Cold` (`cache = 0`) badges and hover tooltips showing **thinking vs. response/tool** output token breakdown.
+- **Theme-aware Single-file UI**: Built with the official `@modelcontextprotocol/ext-apps` SDK, automatically follows the host light/dark theme, and bundles into a single self-contained HTML file with no external network requests (compliant with the default CSP `default-src 'none'`).
 
-## Why MCP App (vs CDP Injection) / 合规性对比
+## Why MCP App (vs. CDP Injection)
 
-| 维度 | `antigravity-token-monitor` (MCP App) | CDP 注入类方案 |
+| Aspect | `antigravity-token-monitor` (MCP App) | CDP Injection Patches |
 | :--- | :--- | :--- |
-| 扩展机制 | 官方 Plugins + MCP Apps | 外部守护进程 + `--remote-debugging-port=0` |
-| 客户端安装包 (`app.asar`) | 不修改 | 不修改 |
-| 运行时 JS/CSS 注入 | 无 | 有（通过本地 CDP 注入） |
-| 远程调试端口安全面 | 无需开启 | 需长期开启本地调试端口 |
-| OAuth / 凭证访问 | 不访问 | 通常不访问或间接调用 |
-| 后台保活进程 | 无需额外 LaunchAgent | 需注册系统自启守护进程 |
+| Extension mechanism | Official Plugins + MCP Apps | External daemon + `--remote-debugging-port=0` |
+| App bundle (`app.asar`) | Unmodified | Unmodified |
+| Runtime JS/CSS injection | None | Yes (injected via local CDP) |
+| Remote debugging port exposure | Not required | Must remain open locally |
+| OAuth / credential access | None | Typically indirect or unused |
+| Background daemon | No extra LaunchAgent needed | Requires persistent autostart service |
 
-## Prerequisites / 前置要求
+## Prerequisites
 
 - **Google Antigravity** (App)
-- **Node.js `>= 22.13.0`**（使用内置 `node:sqlite` 只读打开会话数据库）
-- Optional / 可选：`agy` CLI（仅用于展示官方 `5h` / 周限额，未安装时不影响 Token/缓存/延时统计）
+- **Node.js `>= 22.13.0`** (uses built-in `node:sqlite` in read-only mode)
+- Optional: `agy` CLI (only used to show official `5h` / weekly quotas; token, cache, and latency metrics work without it)
 
-## Installation / 安装
+## Installation
 
 ```bash
 git clone https://github.com/duboislee/antigravity-token-monitor.git ~/.gemini/config/plugins/token-monitor
@@ -38,44 +40,44 @@ cd ~/.gemini/config/plugins/token-monitor
 npm install --omit=dev
 ```
 
-安装完成后无需重启，Antigravity 会自动发现该插件（如需立即刷新可在 **MCP Servers** 设置中刷新 `token-monitor_monitor`）：
+Antigravity automatically discovers the plugin without a restart (or refresh `token-monitor_monitor` in **MCP Servers** settings to pick it up immediately):
 
-- 左侧边栏打开 **Token Monitor**（全屏视图）
-- 或右侧辅助面板点击 **`+` → Token Monitor**
-- 或在对话中直接输入：`打开 Token 监控看板`
+- Open **Token Monitor** from the left sidebar (full-page view)
+- Or click **`+` → Token Monitor** in the right auxiliary pane
+- Or ask in chat: `Open the Token Monitor dashboard`
 
-## Data Sources & Metrics / 数据来源与口径说明
+## Data Sources & Metrics
 
-1. **Token 与缓存命中**（只读 `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript.jsonl`）
-   - 在 `transcript.jsonl` 中，`input_tokens` **不包含** `cache_read_tokens`：
-     - `总输入 = input_tokens + cache_read_tokens`
-     - `缓存命中率 = cache_read_tokens / (input_tokens + cache_read_tokens)`
-     - `Cold Prefill`：`cache_read_tokens === 0 && input_tokens > 0`
-2. **TTFT、总延时与输出速度**（只读 `~/.gemini/antigravity/conversations/<id>.db` 的 `gen_metadata` 表）
-   - 使用 `node:sqlite` `{ readOnly: true }` 解析 Protobuf 字段（`1.11` = TTFT，`1.12` = 流式耗时，`1.4.9 / 1.4.10` = 思考 / 正文与工具 Token）。
-   - `总延时 = TTFT + 流式耗时`
-   - 单步 `tok/s`：`outputTokens / (streamMs / 1000)`（过滤 `streamMs < 100ms` 的极短尾避免尖峰）
-   - 聚合 `tok/s`：流式阶段加权均值 `∑outputTokens / ∑streamSec`（过滤 `< 200ms` 样本）
-   - > **Note**：`gen_metadata` 为 Antigravity 内部未文档化的 Protobuf 格式；若未来版本调整字段导致某会话无法解析，会自动降级保留 `transcript.jsonl` 的 Token 与缓存统计。
-3. **模型额度**（可选）
-   - 仅调用官方只读命令 `agy usage --json`。
+1. **Tokens & Prompt Cache** (read-only `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript.jsonl`)
+   - In `transcript.jsonl`, `input_tokens` **excludes** `cache_read_tokens`:
+     - `Total Prompt = input_tokens + cache_read_tokens`
+     - `Cache Hit Rate = cache_read_tokens / (input_tokens + cache_read_tokens)`
+     - `Cold Prefill`: `cache_read_tokens === 0 && input_tokens > 0`
+2. **TTFT, Total Latency & Streaming Speed** (read-only `~/.gemini/antigravity/conversations/<id>.db`, `gen_metadata` table)
+   - Parsed via `node:sqlite` (`{ readOnly: true }`) from Protobuf fields (`1.11` = TTFT, `1.12` = streaming duration, `1.4.9 / 1.4.10` = thinking / response & tool tokens).
+   - `Total Latency = TTFT + streaming duration`
+   - Per-step `tok/s`: `outputTokens / (streamMs / 1000)` (filters `streamMs < 100ms` short tails to avoid spikes)
+   - Aggregate `tok/s`: weighted streaming mean `sum(outputTokens) / sum(streamSec)` (filters `< 200ms` samples)
+   - > **Note**: `gen_metadata` uses an internal, undocumented Protobuf schema. If a future Antigravity update changes field numbers, the plugin gracefully falls back to `transcript.jsonl` token and cache metrics.
+3. **Model Quotas** (optional)
+   - Calls the official read-only command `agy usage --json`.
 
-## Privacy / 隐私声明
+## Privacy
 
-- 所有读取均在本机完成，**无任何遥测上报、无外网请求**。
-- 不会写入或修改任何 Antigravity 会话日志或数据库文件。
-- 仓库中不包含任何个人会话数据或本地路径。
+- All reads happen locally on your machine with **no telemetry and no outbound network requests**.
+- Never writes to or modifies any Antigravity logs or SQLite databases.
+- Contains no personal conversation data or local filesystem paths.
 
-## Development / 开发与构建
+## Development
 
 ```bash
 npm install
-npm run build   # 使用 esbuild 将 src/app.js + src/template.html 打包为 ui/dashboard.html
+npm run build   # Bundles src/app.js + src/template.html into ui/dashboard.html via esbuild
 ```
 
-## Uninstall / 卸载
+## Uninstall
 
-直接删除 `~/.gemini/config/plugins/token-monitor` 并在 Antigravity 设置中禁用或移除即可，无任何系统级自启项或客户端残留。
+Delete `~/.gemini/config/plugins/token-monitor` and disable or remove it in Antigravity settings. No system-level autostart services or client modifications are left behind.
 
 ## License
 
