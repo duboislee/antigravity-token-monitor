@@ -175,14 +175,12 @@ function renderTimeline(timeline, isHourly) {
     const showLabel = isHourly
       ? (i % 2 === 0 || i === timeline.length - 1)
       : (timeline.length <= 16 || i % Math.ceil(timeline.length / 10) === 0 || i === timeline.length - 1);
-    const tip = `${b.label} · 总计 ${fmtTokens(b.totalTokens)} · 缓存 ${fmtTokens(b.cacheReadTokens)} · 新增 ${fmtTokens(b.inputTokens)} · 输出 ${fmtTokens(b.outputTokens)} · 命中率 ${fmtPct(b.cacheHitRate)} (${b.calls}次)`;
     return `
-      <g class="bar-col">
-        <title>${esc(tip)}</title>
+      <g class="bar-col" data-tip-idx="${i}">
+        <rect class="bar-hover-bg" x="${(padX + i * stepX).toFixed(1)}" y="0" width="${stepX.toFixed(1)}" height="${chartH}" rx="4" />
         <rect x="${x.toFixed(1)}" y="${yCache.toFixed(1)}" width="${barW}" height="${Math.max(hCache, 0).toFixed(1)}" rx="2" fill="var(--c-cache)" />
         <rect x="${x.toFixed(1)}" y="${yIn.toFixed(1)}" width="${barW}" height="${Math.max(hIn, 0).toFixed(1)}" fill="var(--c-input)" />
         <rect x="${x.toFixed(1)}" y="${yOut.toFixed(1)}" width="${barW}" height="${Math.max(hOut, 0).toFixed(1)}" rx="2" fill="var(--c-output)" />
-        <rect x="${x.toFixed(1)}" y="0" width="${barW}" height="${chartH}" fill="transparent" />
         ${showLabel ? `<text x="${(x + barW / 2).toFixed(1)}" y="${chartH + 16}" text-anchor="middle" class="axis-label">${esc(shortLabel)}</text>` : ''}
       </g>
     `;
@@ -477,6 +475,7 @@ function render() {
         ${renderConversations(stats.conversations)}
       </section>
     `}
+    <div id="chartTooltip" class="chart-tooltip" hidden></div>
   `;
 
   bindEvents();
@@ -534,6 +533,52 @@ function bindEvents() {
       state.detailCache.clear();
       loadStats(state.range, state.granularity, state.selectedDay);
       loadQuota();
+    });
+  }
+
+  const tooltip = document.getElementById('chartTooltip');
+  const timeline = state.stats?.timeline || [];
+  if (tooltip && timeline.length > 0) {
+    const positionTooltip = (e) => {
+      const pad = 12;
+      const rect = tooltip.getBoundingClientRect();
+      let left = e.clientX + 14;
+      let top = e.clientY - rect.height / 2;
+      if (left + rect.width + pad > window.innerWidth) {
+        left = e.clientX - rect.width - 14;
+      }
+      if (top < pad) top = pad;
+      if (top + rect.height + pad > window.innerHeight) {
+        top = window.innerHeight - rect.height - pad;
+      }
+      tooltip.style.left = `${Math.max(pad, left)}px`;
+      tooltip.style.top = `${Math.max(pad, top)}px`;
+    };
+
+    document.querySelectorAll('[data-tip-idx]').forEach((col) => {
+      const idx = Number(col.dataset.tipIdx);
+      const b = timeline[idx];
+      if (!b) return;
+      const show = (e) => {
+        tooltip.innerHTML = `
+          <div class="tt-head">
+            <span class="tt-label">${esc(b.label)}</span>
+            <span class="tt-calls">${b.calls} 次调用</span>
+          </div>
+          <div class="tt-row"><span>总计 Token</span><strong>${fmtTokens(b.totalTokens)}</strong></div>
+          <div class="tt-row"><span><i style="background:var(--c-cache)"></i>缓存读取</span><strong>${fmtTokens(b.cacheReadTokens)}</strong></div>
+          <div class="tt-row"><span><i style="background:var(--c-input)"></i>新增输入</span><strong>${fmtTokens(b.inputTokens)}</strong></div>
+          <div class="tt-row"><span><i style="background:var(--c-output)"></i>输出 Token</span><strong>${fmtTokens(b.outputTokens)}</strong></div>
+          <div class="tt-row tt-sep"><span>缓存命中率</span><strong class="${b.calls === 0 ? 'muted' : b.cacheHitRate >= 0.7 ? 'good-text' : b.cacheHitRate >= 0.4 ? 'warn-text' : 'bad-text'}">${b.calls === 0 ? '-' : fmtPct(b.cacheHitRate)}</strong></div>
+        `;
+        tooltip.hidden = false;
+        positionTooltip(e);
+      };
+      col.addEventListener('mouseenter', show);
+      col.addEventListener('mousemove', positionTooltip);
+      col.addEventListener('mouseleave', () => {
+        tooltip.hidden = true;
+      });
     });
   }
 
