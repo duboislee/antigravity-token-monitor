@@ -1,0 +1,15 @@
+{
+  "name": "token-monitor",
+  "displayName": "Token Monitor",
+  "version": "1.0.0",
+  "description": "Local read-only dashboard for Antigravity token usage, prompt cache hit rate, TTFT, latency, tok/s, and official agy quota limits.",
+  "logo": "assets/logo.svg",
+  "author": "duboislee",
+  "homepage": "https://github.com/duboislee/antigravity-token-monitor",
+  "repository": "https://github.com/duboislee/antigravity-token-monitor",
+  "suggestedPrompts": [
+    "打开 Token 监控看板查看最近 7 天的调用量和缓存命中率",
+    "分析今天各个模型的 Token 消耗和缓存未命中情况",
+    "查看当前模型额度和重置时间"
+  ]
+}

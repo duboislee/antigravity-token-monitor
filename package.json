@@ -1,0 +1,35 @@
+{
+  "name": "antigravity-token-monitor",
+  "version": "1.0.0",
+  "description": "Local read-only MCP App plugin for Google Antigravity to monitor token usage, prompt cache hit rate, TTFT, latency, tok/s, and official agy quota limits.",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "keywords": [
+    "antigravity",
+    "mcp",
+    "mcp-app",
+    "token-usage",
+    "prompt-cache",
+    "telemetry",
+    "observability"
+  ],
+  "author": "duboislee",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/duboislee/antigravity-token-monitor.git"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.2.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

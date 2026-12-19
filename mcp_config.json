@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "monitor": {
+      "command": "node",
+      "args": ["--disable-warning=ExperimentalWarning", "${PLUGIN_ROOT}/server.mjs"],
+      "env": {
+        "TOKEN_MONITOR_HTML": "${PLUGIN_ROOT}/ui/dashboard.html"
+      }
+    }
+  }
+}
