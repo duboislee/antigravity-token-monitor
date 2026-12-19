@@ -6,11 +6,22 @@
 
 A **100% local, read-only MCP App plugin** for **Google Antigravity** that displays token usage, prompt cache hit rate, TTFT (time to first token), total latency, streaming speed (`tok/s`), and official model quota limits directly inside the Antigravity App — **without modifying `app.asar`, enabling `--remote-debugging-port`, or injecting CDP scripts**.
 
+## Screenshots
+
+### Dark Theme — Overview (7D & Daily Trend)
+![Dark Theme Overview](assets/dashboard-dark.png)
+
+### 24-Hour Trend with Interactive Hover Tooltip
+![24-Hour Trend and Tooltip](assets/dashboard-24h-tooltip.png)
+
+### Light Theme
+![Light Theme Overview](assets/dashboard-light.png)
+
 ## Features
 
 - **Official Model Quotas**: Reads `5h` / `weekly` remaining percentages and reset countdowns via the official read-only command `agy usage --json`.
 - **KPI Overview**: Total tokens, prompt cache hit rate, cache read tokens, uncached input tokens, output tokens, cold prefills (`cache = 0`), average TTFT, average total latency, and weighted average streaming speed (`tok/s`).
-- **Trend Chart**: Switch between `Today` (hourly), `7D`, `30D`, and `All`. Built with native inline SVG stacked bars (zero third-party charting libraries) with hover tooltips for exact counts and cache hit rate.
+- **Trend Chart**: Switch between `Today`, `7D`, `30D`, and `All`, and manually toggle **Hourly (24h per-day picker `00:00`–`23:00`)** vs. **Daily** view. Built with native inline SVG stacked bars (zero third-party charting libraries) and an instant custom hover tooltip showing exact token breakdown and cache hit rate.
 - **Model Breakdown**: Per-model call count, total tokens, cache/input/output split, average TTFT, average total latency, `tok/s`, cold prefill count, and cache hit rate bar.
 - **Conversation & Step Details**: Search and sort by recency, total tokens, or cold prefills. Expand any conversation to inspect per-step metrics with `Cold` (`cache = 0`) badges and hover tooltips showing **thinking vs. response/tool** output token breakdown.
 - **Theme-aware Single-file UI**: Built with the official `@modelcontextprotocol/ext-apps` SDK, automatically follows the host light/dark theme, and bundles into a single self-contained HTML file with no external network requests (compliant with the default CSP `default-src 'none'`).
