@@ -167,18 +167,22 @@ function getRangeCutoff(range) {
   return 0;
 }
 
-function formatBucketKey(ts, hourly) {
+function formatLocalDate(ts) {
   const d = new Date(ts);
   const pad = (n) => String(n).padStart(2, '0');
-  if (hourly) {
-    return `${pad(d.getHours())}:00`;
-  }
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-function computeStats(range = '7d') {
+function formatHourKey(ts) {
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, '0')}:00`;
+}
+
+function computeStats(range = '7d', granularity, day) {
   const cutoff = getRangeCutoff(range);
-  const hourly = range === 'today';
+  const effectiveGranularity = granularity || (range === 'today' ? 'hour' : 'day');
+  const hourly = effectiveGranularity === 'hour';
+  const selectedDay = hourly ? (day || formatLocalDate(Date.now())) : null;
   const conversations = loadAllTranscripts();
 
   const totals = {
@@ -191,6 +195,18 @@ function computeStats(range = '7d') {
   const totalLat = makeLatencyAcc();
   const byModel = new Map();
   const byBucket = new Map();
+  if (hourly) {
+    for (let h = 0; h < 24; h += 1) {
+      const key = `${String(h).padStart(2, '0')}:00`;
+      byBucket.set(key, {
+        label: key,
+        calls: 0,
+        inputTokens: 0,
+        cacheReadTokens: 0,
+        outputTokens: 0,
+      });
+    }
+  }
   const convSummaries = [];
 
   for (const conv of conversations) {
@@ -205,6 +221,16 @@ function computeStats(range = '7d') {
     const cLat = makeLatencyAcc();
 
     for (const s of stepsWithLatency) {
+      // In hourly mode, always populate the selected day's 24-hour trend regardless of top range filter.
+      if (hourly && s.ts && formatLocalDate(s.ts) === selectedDay) {
+        const key = formatHourKey(s.ts);
+        const b = byBucket.get(key);
+        b.calls += 1;
+        b.inputTokens += s.inputTokens;
+        b.cacheReadTokens += s.cacheReadTokens;
+        b.outputTokens += s.outputTokens;
+      }
+
       if (cutoff && s.ts && s.ts < cutoff) continue;
       if (cutoff && !s.ts) continue;
 
@@ -242,8 +268,8 @@ function computeStats(range = '7d') {
       addLatencySample(m._lat, s);
       byModel.set(s.model, m);
 
-      if (s.ts) {
-        const key = formatBucketKey(s.ts, hourly);
+      if (!hourly && s.ts) {
+        const key = formatLocalDate(s.ts);
         const b = byBucket.get(key) || {
           label: key,
           calls: 0,
@@ -309,6 +335,8 @@ function computeStats(range = '7d') {
 
   return {
     range,
+    granularity: effectiveGranularity,
+    selectedDay,
     generatedAt: new Date().toISOString(),
     totals: {
       ...totals,
@@ -435,6 +463,8 @@ server.registerTool(
     description: 'Open the local read-only Token Usage & Prompt Cache Hit Rate dashboard inside Antigravity.',
     inputSchema: {
       range: z.enum(['today', '7d', '30d', 'all']).optional(),
+      granularity: z.enum(['hour', 'day']).optional(),
+      day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     },
     _meta: {
       ui: { resourceUri: APP_URI },
@@ -446,8 +476,8 @@ server.registerTool(
       },
     },
   },
-  async ({ range }) => {
-    const stats = computeStats(range || '7d');
+  async ({ range, granularity, day }) => {
+    const stats = computeStats(range || '7d', granularity, day);
     const t = stats.totals;
     const speedStr = t.avgTokPerSec !== null ? `${t.avgTokPerSec.toFixed(1)} tok/s` : 'n/a';
     const ttftStr = t.avgTtftMs !== null ? `${(t.avgTtftMs / 1000).toFixed(2)}s` : 'n/a';
@@ -470,18 +500,20 @@ server.registerTool(
   'get_usage_stats',
   {
     title: 'Get usage stats',
-    description: 'App-only tool to refresh token usage statistics for a selected time range.',
+    description: 'App-only tool to refresh token usage statistics for a selected time range and bucket granularity.',
     inputSchema: {
       range: z.enum(['today', '7d', '30d', 'all']).default('7d'),
+      granularity: z.enum(['hour', 'day']).optional(),
+      day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     },
     _meta: {
       ui: { visibility: ['app'] },
     },
   },
-  async ({ range }) => {
-    const stats = computeStats(range);
+  async ({ range, granularity, day }) => {
+    const stats = computeStats(range, granularity, day);
     return {
-      content: [{ type: 'text', text: `Loaded ${stats.totals.calls} calls for ${range}` }],
+      content: [{ type: 'text', text: `Loaded ${stats.totals.calls} calls for ${range} (${stats.granularity}${stats.selectedDay ? ` ${stats.selectedDay}` : ''})` }],
       structuredContent: stats,
     };
   },

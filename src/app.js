@@ -6,8 +6,24 @@ import {
 
 const app = new App({ name: 'Token Monitor', version: '1.0.0' }, {});
 
+function todayStr() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function shiftDay(dateStr, delta) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  dt.setDate(dt.getDate() + delta);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
+}
+
 let state = {
   range: '7d',
+  granularity: null,
+  selectedDay: todayStr(),
   stats: null,
   quota: null,
   quotaLoading: false,
@@ -128,9 +144,13 @@ function renderQuotaSection() {
   `;
 }
 
-function renderTimeline(timeline) {
+function renderTimeline(timeline, isHourly) {
   if (!timeline || timeline.length === 0) {
     return `<div class="empty">当前时间范围暂无调用记录</div>`;
+  }
+  const hasAnyData = timeline.some((b) => b.totalTokens > 0);
+  if (!hasAnyData) {
+    return `<div class="empty">这一天暂无调用记录</div>`;
   }
   const maxVal = Math.max(...timeline.map((b) => b.totalTokens), 1);
   const barW = timeline.length <= 12 ? 32 : timeline.length <= 24 ? 20 : 14;
@@ -149,8 +169,12 @@ function renderTimeline(timeline) {
     const yCache = chartH - hCache;
     const yIn = yCache - hIn;
     const yOut = yIn - hOut;
-    const shortLabel = b.label.length === 10 ? b.label.slice(5) : b.label;
-    const showLabel = timeline.length <= 16 || i % Math.ceil(timeline.length / 10) === 0 || i === timeline.length - 1;
+    const shortLabel = isHourly
+      ? b.label.slice(0, 2)
+      : (b.label.length === 10 ? b.label.slice(5) : b.label);
+    const showLabel = isHourly
+      ? (i % 2 === 0 || i === timeline.length - 1)
+      : (timeline.length <= 16 || i % Math.ceil(timeline.length / 10) === 0 || i === timeline.length - 1);
     const tip = `${b.label} · 总计 ${fmtTokens(b.totalTokens)} · 缓存 ${fmtTokens(b.cacheReadTokens)} · 新增 ${fmtTokens(b.inputTokens)} · 输出 ${fmtTokens(b.outputTokens)} · 命中率 ${fmtPct(b.cacheHitRate)} (${b.calls}次)`;
     return `
       <g class="bar-col">
@@ -400,11 +424,34 @@ function render() {
       </section>
 
       <section class="panel">
-        <div class="section-head">
-          <span>${state.range === 'today' ? '按小时趋势' : '按日趋势'}</span>
-          <span class="muted">${stats.timeline.length} 个时间桶</span>
-        </div>
-        ${renderTimeline(stats.timeline)}
+        ${(() => {
+          const isHourly = (stats.granularity || (state.range === 'today' ? 'hour' : 'day')) === 'hour';
+          const activeDay = stats.selectedDay || state.selectedDay || todayStr();
+          const today = todayStr();
+          const dayCalls = stats.timeline.reduce((sum, b) => sum + b.calls, 0);
+          return `
+            <div class="section-head">
+              <div class="head-left">
+                <span>${isHourly ? '24 小时趋势' : '按天趋势'}</span>
+                <span class="muted">${isHourly ? `${esc(activeDay)} · ${dayCalls} 次调用` : `${stats.timeline.length} 个时间桶`}</span>
+              </div>
+              <div class="controls">
+                ${isHourly ? `
+                  <div class="day-nav">
+                    <button class="day-btn" id="prevDayBtn" title="前一天">‹</button>
+                    <input type="date" id="dayPicker" class="day-input" value="${esc(activeDay)}" max="${esc(today)}" />
+                    <button class="day-btn" id="nextDayBtn" title="后一天" ${activeDay >= today ? 'disabled' : ''}>›</button>
+                  </div>
+                ` : ''}
+                <div class="seg seg-sm">
+                  <button class="seg-btn ${isHourly ? 'active' : ''}" data-granularity="hour">按小时</button>
+                  <button class="seg-btn ${!isHourly ? 'active' : ''}" data-granularity="day">按天</button>
+                </div>
+              </div>
+            </div>
+            ${renderTimeline(stats.timeline, isHourly)}
+          `;
+        })()}
       </section>
 
       <section class="panel">
@@ -437,14 +484,55 @@ function render() {
 
 function bindEvents() {
   document.querySelectorAll('[data-range]').forEach((btn) => {
-    btn.addEventListener('click', () => loadStats(btn.dataset.range));
+    btn.addEventListener('click', () => loadStats(btn.dataset.range, state.granularity, state.selectedDay));
   });
+
+  document.querySelectorAll('[data-granularity]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const g = btn.dataset.granularity;
+      state.granularity = g;
+      if (g === 'hour' && !state.selectedDay) state.selectedDay = todayStr();
+      loadStats(state.range, g, state.selectedDay);
+    });
+  });
+
+  const prevDayBtn = document.getElementById('prevDayBtn');
+  if (prevDayBtn) {
+    prevDayBtn.addEventListener('click', () => {
+      const base = state.stats?.selectedDay || state.selectedDay || todayStr();
+      state.selectedDay = shiftDay(base, -1);
+      state.granularity = 'hour';
+      loadStats(state.range, 'hour', state.selectedDay);
+    });
+  }
+
+  const nextDayBtn = document.getElementById('nextDayBtn');
+  if (nextDayBtn) {
+    nextDayBtn.addEventListener('click', () => {
+      const base = state.stats?.selectedDay || state.selectedDay || todayStr();
+      const next = shiftDay(base, 1);
+      if (next > todayStr()) return;
+      state.selectedDay = next;
+      state.granularity = 'hour';
+      loadStats(state.range, 'hour', state.selectedDay);
+    });
+  }
+
+  const dayPicker = document.getElementById('dayPicker');
+  if (dayPicker) {
+    dayPicker.addEventListener('change', (e) => {
+      if (!e.target.value) return;
+      state.selectedDay = e.target.value;
+      state.granularity = 'hour';
+      loadStats(state.range, 'hour', state.selectedDay);
+    });
+  }
 
   const refreshBtn = document.getElementById('refreshBtn');
   if (refreshBtn) {
     refreshBtn.addEventListener('click', () => {
       state.detailCache.clear();
-      loadStats(state.range);
+      loadStats(state.range, state.granularity, state.selectedDay);
       loadQuota();
     });
   }
@@ -502,18 +590,26 @@ function bindEvents() {
   });
 }
 
-async function loadStats(range) {
+async function loadStats(range, granularity = state.granularity, day = state.selectedDay) {
   state.range = range;
   state.loading = true;
   state.error = '';
   render();
   try {
+    const args = { range };
+    if (granularity) args.granularity = granularity;
+    if ((granularity || (range === 'today' ? 'hour' : 'day')) === 'hour' && day) {
+      args.day = day;
+    }
     const res = await app.callServerTool({
       name: 'get_usage_stats',
-      arguments: { range },
+      arguments: args,
     });
     if (res?.structuredContent) {
       state.stats = res.structuredContent;
+      if (res.structuredContent.selectedDay) {
+        state.selectedDay = res.structuredContent.selectedDay;
+      }
     }
   } catch (err) {
     state.error = `刷新统计失败: ${err?.message || err}`;
@@ -545,6 +641,7 @@ async function loadQuota() {
 // Register handlers BEFORE connect so no notification is missed
 app.ontoolinput = ({ arguments: args }) => {
   if (args?.range) state.range = args.range;
+  if (args?.granularity) state.granularity = args.granularity;
   state.loading = true;
   render();
 };
