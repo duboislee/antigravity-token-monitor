@@ -6,6 +6,196 @@ import {
 
 const app = new App({ name: 'Token Monitor', version: '1.0.0' }, {});
 
+const I18N = {
+  zh: {
+    title: 'Token & 缓存监控',
+    subtitlePrefix: '只读 transcript.jsonl + conversations/*.db',
+    updatedAt: (t) => `更新于 ${t}`,
+    waitingData: '等待数据',
+    today: '今天',
+    d7: '7 天',
+    d30: '30 天',
+    all: '全部',
+    refresh: '↻ 刷新',
+    refreshing: '刷新中…',
+    loadingLogs: '正在统计本地会话日志…',
+    noStats: '暂无统计数据',
+    quotaTitle: '官方模型额度（agy usage）',
+    quotaTitleShort: '模型额度 (agy usage)',
+    loading: '加载中…',
+    unavailable: '不可用',
+    w5h: '5 小时',
+    wWeekly: '周限额',
+    fullQuota: '满额',
+    resetSoon: '即将重置',
+    resetDH: (d, h) => `${d}天${h}时后重置`,
+    resetHM: (h, m) => `${h}时${m}分后重置`,
+    resetM: (m) => `${m}分后重置`,
+    kpiTotal: '总 Token 消耗',
+    kpiTotalSub: (c, n) => `${c} 次调用 · ${n} 个会话`,
+    kpiHitRate: '缓存命中率',
+    kpiColdSub: (n) => `Cold Prefill（缓存=0）：${n} 次`,
+    kpiCacheRead: '缓存读取（命中）',
+    kpiCacheReadSub: (p) => `占总输入 ${p}`,
+    kpiInput: '新增输入（未命中）',
+    kpiInputSub: (p) => `总输入 ${p}`,
+    kpiOutput: '输出 Token',
+    kpiOutputSub: '不含缓存读取',
+    kpiTtft: '平均首字延时 (TTFT)',
+    kpiTtftSub: (t, n) => `均总延时 ${t} · ${n} 样本`,
+    kpiSpeed: '平均输出速度',
+    kpiSpeedSub: '流式阶段加权均值',
+    trend24h: '24 小时趋势',
+    trendDay: '按天趋势',
+    callsCount: (n) => `${n} 次调用`,
+    bucketsCount: (n) => `${n} 个时间桶`,
+    prevDay: '前一天',
+    nextDay: '后一天',
+    byHour: '按小时',
+    byDay: '按天',
+    noCallsRange: '当前时间范围暂无调用记录',
+    noCallsDay: '这一天暂无调用记录',
+    legendCache: '缓存读取（命中）',
+    legendInput: '新增输入（未命中）',
+    legendOutput: '输出 Token',
+    legendHint: '悬停柱条查看明细与命中率',
+    ttTotal: '总计 Token',
+    ttCache: '缓存读取',
+    ttInput: '新增输入',
+    ttOutput: '输出 Token',
+    ttHitRate: '缓存命中率',
+    modelsTitle: '按模型分布',
+    modelsCount: (n) => `${n} 个模型`,
+    noModels: '暂无模型数据',
+    colModel: '模型',
+    colCalls: '调用',
+    colTotal: '总 Token',
+    colCache: '缓存读取',
+    colInput: '新增输入',
+    colOutput: '输出',
+    colAvgTtft: '均 TTFT',
+    colAvgTotal: '均总延时',
+    colColdZero: '未命中(0)',
+    colHitRate: '缓存命中率',
+    convTitle: '会话明细（点击展开逐轮缓存命中）',
+    searchPlaceholder: '搜索标题 / ID / 模型',
+    sortRecent: '按最近',
+    sortTokens: '按 Token',
+    sortCold: '按未命中',
+    noMatchedConv: '没有匹配的会话',
+    chipTotal: '总计',
+    chipTtft: '均TTFT',
+    chipHit: '命中率',
+    chipCold: '未命中',
+    loadingSteps: '正在读取逐轮明细…',
+    noSteps: '暂无步骤明细',
+    stepTip: (tk, rp) => `思考 ${tk} + 正文/工具 ${rp}`,
+    colStep: '步骤',
+    colTime: '时间',
+    colTotalLat: '总延时',
+    colHit: '命中率',
+    errDetail: (e) => `读取会话明细失败: ${e}`,
+    errStats: (e) => `刷新统计失败: ${e}`,
+    errInit: (e) => `初始化失败: ${e}`,
+  },
+  en: {
+    title: 'Token & Cache Monitor',
+    subtitlePrefix: 'Read-only transcript.jsonl + conversations/*.db',
+    updatedAt: (t) => `Updated ${t}`,
+    waitingData: 'Waiting for data',
+    today: 'Today',
+    d7: '7D',
+    d30: '30D',
+    all: 'All',
+    refresh: '↻ Refresh',
+    refreshing: 'Refreshing…',
+    loadingLogs: 'Scanning local session logs…',
+    noStats: 'No statistics available',
+    quotaTitle: 'Official Model Quotas (agy usage)',
+    quotaTitleShort: 'Model Quotas (agy usage)',
+    loading: 'Loading…',
+    unavailable: 'Unavailable',
+    w5h: '5-Hour',
+    wWeekly: 'Weekly',
+    fullQuota: 'Full',
+    resetSoon: 'Resetting soon',
+    resetDH: (d, h) => `Resets in ${d}d ${h}h`,
+    resetHM: (h, m) => `Resets in ${h}h ${m}m`,
+    resetM: (m) => `Resets in ${m}m`,
+    kpiTotal: 'Total Tokens',
+    kpiTotalSub: (c, n) => `${c} calls · ${n} chats`,
+    kpiHitRate: 'Cache Hit Rate',
+    kpiColdSub: (n) => `Cold prefills (cache=0): ${n}`,
+    kpiCacheRead: 'Cache Read (Hit)',
+    kpiCacheReadSub: (p) => `${p} of prompt tokens`,
+    kpiInput: 'Uncached Input',
+    kpiInputSub: (p) => `Total prompt ${p}`,
+    kpiOutput: 'Output Tokens',
+    kpiOutputSub: 'Excl. cache reads',
+    kpiTtft: 'Avg TTFT',
+    kpiTtftSub: (t, n) => `Avg total ${t} · ${n} samples`,
+    kpiSpeed: 'Avg Speed',
+    kpiSpeedSub: 'Weighted streaming mean',
+    trend24h: '24-Hour Trend',
+    trendDay: 'Daily Trend',
+    callsCount: (n) => `${n} calls`,
+    bucketsCount: (n) => `${n} buckets`,
+    prevDay: 'Previous day',
+    nextDay: 'Next day',
+    byHour: 'Hourly',
+    byDay: 'Daily',
+    noCallsRange: 'No calls in the selected range',
+    noCallsDay: 'No calls on this day',
+    legendCache: 'Cache read (hit)',
+    legendInput: 'Uncached input',
+    legendOutput: 'Output tokens',
+    legendHint: 'Hover bars for exact breakdown & hit rate',
+    ttTotal: 'Total tokens',
+    ttCache: 'Cache read',
+    ttInput: 'Uncached input',
+    ttOutput: 'Output tokens',
+    ttHitRate: 'Cache hit rate',
+    modelsTitle: 'Model Breakdown',
+    modelsCount: (n) => `${n} models`,
+    noModels: 'No model data',
+    colModel: 'Model',
+    colCalls: 'Calls',
+    colTotal: 'Total',
+    colCache: 'Cache Read',
+    colInput: 'Input',
+    colOutput: 'Output',
+    colAvgTtft: 'Avg TTFT',
+    colAvgTotal: 'Avg Total',
+    colColdZero: 'Cold(0)',
+    colHitRate: 'Cache Hit Rate',
+    convTitle: 'Conversations (click to expand step details)',
+    searchPlaceholder: 'Search title / ID / model',
+    sortRecent: 'Recent',
+    sortTokens: 'Tokens',
+    sortCold: 'Cold',
+    noMatchedConv: 'No matching conversations',
+    chipTotal: 'Total',
+    chipTtft: 'TTFT',
+    chipHit: 'Hit',
+    chipCold: 'Cold',
+    loadingSteps: 'Loading step details…',
+    noSteps: 'No step details',
+    stepTip: (tk, rp) => `Thinking ${tk} + Response/tools ${rp}`,
+    colStep: 'Step',
+    colTime: 'Time',
+    colTotalLat: 'Total',
+    colHit: 'Hit Rate',
+    errDetail: (e) => `Failed to load steps: ${e}`,
+    errStats: (e) => `Failed to refresh stats: ${e}`,
+    errInit: (e) => `Initialization failed: ${e}`,
+  },
+};
+
+function detectLang(localeHint) {
+  const raw = String(localeHint || navigator.language || '').toLowerCase();
+  return raw.startsWith('zh') ? 'zh' : 'en';
+}
+
 function todayStr() {
   const d = new Date();
   const pad = (n) => String(n).padStart(2, '0');
@@ -21,6 +211,8 @@ function shiftDay(dateStr, delta) {
 }
 
 let state = {
+  lang: detectLang(),
+  langManual: false,
   range: '7d',
   granularity: null,
   selectedDay: todayStr(),
@@ -35,6 +227,10 @@ let state = {
   detailCache: new Map(),
   detailLoadingId: null,
 };
+
+function L() {
+  return I18N[state.lang] || I18N.en;
+}
 
 function esc(str) {
   return String(str ?? '')
@@ -76,16 +272,17 @@ function fmtTime(isoOrTs) {
 }
 
 function fmtResetCountdown(iso) {
-  if (!iso) return '满额';
+  const tr = L();
+  if (!iso) return tr.fullQuota;
   const ms = Date.parse(iso) - Date.now();
-  if (Number.isNaN(ms) || ms <= 0) return '即将重置';
+  if (Number.isNaN(ms) || ms <= 0) return tr.resetSoon;
   const totalMin = Math.floor(ms / 60_000);
   const days = Math.floor(totalMin / 1440);
   const hours = Math.floor((totalMin % 1440) / 60);
   const mins = totalMin % 60;
-  if (days > 0) return `${days}天${hours}时后重置`;
-  if (hours > 0) return `${hours}时${mins}分后重置`;
-  return `${mins}分后重置`;
+  if (days > 0) return tr.resetDH(days, hours);
+  if (hours > 0) return tr.resetHM(hours, mins);
+  return tr.resetM(mins);
 }
 
 function quotaColor(frac) {
@@ -95,24 +292,21 @@ function quotaColor(frac) {
 }
 
 function renderQuotaSection() {
+  const tr = L();
   if (state.quotaLoading && !state.quota) {
-    return `<section class="panel"><div class="section-head"><span>模型额度 (agy usage)</span><span class="muted">加载中…</span></div></section>`;
+    return `<section class="panel"><div class="section-head"><span>${tr.quotaTitleShort}</span><span class="muted">${tr.loading}</span></div></section>`;
   }
-  if (!state.quota) {
-    return '';
-  }
+  if (!state.quota) return '';
   if (!state.quota.ok) {
-    return `<section class="panel"><div class="section-head"><span>模型额度 (agy usage)</span><span class="muted">${esc(state.quota.error || '不可用')}</span></div></section>`;
+    return `<section class="panel"><div class="section-head"><span>${tr.quotaTitleShort}</span><span class="muted">${esc(state.quota.error || tr.unavailable)}</span></div></section>`;
   }
-  if (!state.quota.groups || state.quota.groups.length === 0) {
-    return '';
-  }
+  if (!state.quota.groups || state.quota.groups.length === 0) return '';
 
   const cards = state.quota.groups.map((g) => {
     const rows = (g.buckets || []).map((b) => {
       const frac = typeof b.remainingFraction === 'number' ? b.remainingFraction : 0;
       const pct = Math.round(frac * 100);
-      const label = b.window === '5h' ? '5 小时' : b.window === 'weekly' ? '周限额' : b.name;
+      const label = b.window === '5h' ? tr.w5h : b.window === 'weekly' ? tr.wWeekly : b.name;
       const color = quotaColor(frac);
       return `
         <div class="quota-row">
@@ -136,7 +330,7 @@ function renderQuotaSection() {
   return `
     <section class="panel">
       <div class="section-head">
-        <span>官方模型额度（agy usage）</span>
+        <span>${tr.quotaTitle}</span>
         <span class="muted">${esc(fmtTime(state.quota.fetchedAt))}</span>
       </div>
       <div class="quota-grid">${cards}</div>
@@ -145,12 +339,12 @@ function renderQuotaSection() {
 }
 
 function renderTimeline(timeline, isHourly) {
+  const tr = L();
   if (!timeline || timeline.length === 0) {
-    return `<div class="empty">当前时间范围暂无调用记录</div>`;
+    return `<div class="empty">${tr.noCallsRange}</div>`;
   }
-  const hasAnyData = timeline.some((b) => b.totalTokens > 0);
-  if (!hasAnyData) {
-    return `<div class="empty">这一天暂无调用记录</div>`;
+  if (!timeline.some((b) => b.totalTokens > 0)) {
+    return `<div class="empty">${tr.noCallsDay}</div>`;
   }
   const maxVal = Math.max(...timeline.map((b) => b.totalTokens), 1);
   const barW = timeline.length <= 12 ? 32 : timeline.length <= 24 ? 20 : 14;
@@ -194,17 +388,18 @@ function renderTimeline(timeline, isHourly) {
       </svg>
     </div>
     <div class="legend">
-      <span><i style="background:var(--c-cache)"></i>缓存读取（命中）</span>
-      <span><i style="background:var(--c-input)"></i>新增输入（未命中）</span>
-      <span><i style="background:var(--c-output)"></i>输出 Token</span>
-      <span class="muted">悬停柱条查看明细与命中率</span>
+      <span><i style="background:var(--c-cache)"></i>${tr.legendCache}</span>
+      <span><i style="background:var(--c-input)"></i>${tr.legendInput}</span>
+      <span><i style="background:var(--c-output)"></i>${tr.legendOutput}</span>
+      <span class="muted">${tr.legendHint}</span>
     </div>
   `;
 }
 
 function renderModels(models) {
+  const tr = L();
   if (!models || models.length === 0) {
-    return `<div class="empty">暂无模型数据</div>`;
+    return `<div class="empty">${tr.noModels}</div>`;
   }
   const rows = models.map((m) => {
     const pct = (m.cacheHitRate * 100).toFixed(1);
@@ -234,17 +429,17 @@ function renderModels(models) {
       <table>
         <thead>
           <tr>
-            <th>模型</th>
-            <th class="num">调用</th>
-            <th class="num">总 Token</th>
-            <th class="num">缓存读取</th>
-            <th class="num">新增输入</th>
-            <th class="num">输出</th>
-            <th class="num">均 TTFT</th>
-            <th class="num">均总延时</th>
+            <th>${tr.colModel}</th>
+            <th class="num">${tr.colCalls}</th>
+            <th class="num">${tr.colTotal}</th>
+            <th class="num">${tr.colCache}</th>
+            <th class="num">${tr.colInput}</th>
+            <th class="num">${tr.colOutput}</th>
+            <th class="num">${tr.colAvgTtft}</th>
+            <th class="num">${tr.colAvgTotal}</th>
             <th class="num">tok/s</th>
-            <th class="num">未命中(0)</th>
-            <th>缓存命中率</th>
+            <th class="num">${tr.colColdZero}</th>
+            <th>${tr.colHitRate}</th>
           </tr>
         </thead>
         <tbody>${rows}</tbody>
@@ -254,16 +449,17 @@ function renderModels(models) {
 }
 
 function renderConvDetail(convId) {
+  const tr = L();
   if (state.detailLoadingId === convId) {
-    return `<div class="detail-box muted">正在读取逐轮明细…</div>`;
+    return `<div class="detail-box muted">${tr.loadingSteps}</div>`;
   }
   const detail = state.detailCache.get(convId);
   if (!detail || !detail.steps || detail.steps.length === 0) {
-    return `<div class="detail-box muted">暂无步骤明细</div>`;
+    return `<div class="detail-box muted">${tr.noSteps}</div>`;
   }
   const rows = detail.steps.map((s) => {
     const outTip = s.thinkingTokens !== null && s.responseTokens !== null
-      ? `思考 ${fmtTokens(s.thinkingTokens)} + 正文/工具 ${fmtTokens(s.responseTokens)}`
+      ? tr.stepTip(fmtTokens(s.thinkingTokens), fmtTokens(s.responseTokens))
       : '';
     return `
     <tr class="${s.isColdPrefill ? 'cold-row' : ''}">
@@ -287,16 +483,16 @@ function renderConvDetail(convId) {
         <table>
           <thead>
             <tr>
-              <th class="num">步骤</th>
-              <th>时间</th>
-              <th>模型</th>
-              <th class="num">缓存读取</th>
-              <th class="num">新增输入</th>
-              <th class="num">输出</th>
+              <th class="num">${tr.colStep}</th>
+              <th>${tr.colTime}</th>
+              <th>${tr.colModel}</th>
+              <th class="num">${tr.colCache}</th>
+              <th class="num">${tr.colInput}</th>
+              <th class="num">${tr.colOutput}</th>
               <th class="num">TTFT</th>
-              <th class="num">总延时</th>
+              <th class="num">${tr.colTotalLat}</th>
               <th class="num">tok/s</th>
-              <th class="num">命中率</th>
+              <th class="num">${tr.colHit}</th>
             </tr>
           </thead>
           <tbody>${rows}</tbody>
@@ -307,6 +503,7 @@ function renderConvDetail(convId) {
 }
 
 function renderConversations(conversations) {
+  const tr = L();
   const q = state.search.trim().toLowerCase();
   let list = (conversations || []).filter((c) => {
     if (!q) return true;
@@ -322,7 +519,7 @@ function renderConversations(conversations) {
   });
 
   if (list.length === 0) {
-    return `<div class="empty">没有匹配的会话</div>`;
+    return `<div class="empty">${tr.noMatchedConv}</div>`;
   }
 
   const rows = list.map((c) => {
@@ -334,16 +531,16 @@ function renderConversations(conversations) {
             <div class="conv-title">${esc(c.title)}</div>
             <div class="conv-sub">
               <span>${esc(fmtTime(c.lastTs))}</span>
-              <span>· ${c.calls} 次调用</span>
+              <span>· ${tr.callsCount(c.calls)}</span>
               <span>· ${esc((c.models || []).join(', '))}</span>
             </div>
           </div>
           <div class="conv-metrics">
-            <div class="metric-chip"><span>总计</span><strong>${fmtTokens(c.totalTokens)}</strong></div>
-            <div class="metric-chip"><span>均TTFT</span><strong>${fmtSec(c.avgTtftMs)}</strong></div>
+            <div class="metric-chip"><span>${tr.chipTotal}</span><strong>${fmtTokens(c.totalTokens)}</strong></div>
+            <div class="metric-chip"><span>${tr.chipTtft}</span><strong>${fmtSec(c.avgTtftMs)}</strong></div>
             <div class="metric-chip"><span>tok/s</span><strong>${fmtSpeed(c.avgTokPerSec)}</strong></div>
-            <div class="metric-chip"><span>命中率</span><strong class="${c.cacheHitRate >= 0.7 ? 'good-text' : c.cacheHitRate >= 0.4 ? 'warn-text' : 'bad-text'}">${fmtPct(c.cacheHitRate)}</strong></div>
-            <div class="metric-chip"><span>未命中</span><strong class="${c.coldPrefills > 0 ? 'bad-text' : ''}">${c.coldPrefills}</strong></div>
+            <div class="metric-chip"><span>${tr.chipHit}</span><strong class="${c.cacheHitRate >= 0.7 ? 'good-text' : c.cacheHitRate >= 0.4 ? 'warn-text' : 'bad-text'}">${fmtPct(c.cacheHitRate)}</strong></div>
+            <div class="metric-chip"><span>${tr.chipCold}</span><strong class="${c.coldPrefills > 0 ? 'bad-text' : ''}">${c.coldPrefills}</strong></div>
             <span class="chevron">${isExpanded ? '▾' : '▸'}</span>
           </div>
         </button>
@@ -356,68 +553,74 @@ function renderConversations(conversations) {
 }
 
 function render() {
+  const tr = L();
+  document.documentElement.lang = state.lang === 'zh' ? 'zh-CN' : 'en';
   const root = document.getElementById('app');
   const stats = state.stats;
   const t = stats?.totals;
 
   const rangeBtns = [
-    ['today', '今天'],
-    ['7d', '7 天'],
-    ['30d', '30 天'],
-    ['all', '全部'],
+    ['today', tr.today],
+    ['7d', tr.d7],
+    ['30d', tr.d30],
+    ['all', tr.all],
   ].map(([k, label]) => `<button class="seg-btn ${state.range === k ? 'active' : ''}" data-range="${k}">${label}</button>`).join('');
 
   root.innerHTML = `
     <header class="topbar">
       <div class="brand">
-        <div class="title">Token &amp; 缓存监控</div>
-        <div class="subtitle">只读 transcript.jsonl + conversations/*.db · ${stats ? `更新于 ${esc(fmtTime(stats.generatedAt))}` : '等待数据'}</div>
+        <div class="title">${tr.title}</div>
+        <div class="subtitle">${tr.subtitlePrefix} · ${stats ? esc(tr.updatedAt(fmtTime(stats.generatedAt))) : tr.waitingData}</div>
       </div>
       <div class="controls">
+        <div class="seg seg-sm">
+          <button class="seg-btn ${state.lang === 'zh' ? 'active' : ''}" data-lang="zh">中</button>
+          <button class="seg-btn ${state.lang === 'en' ? 'active' : ''}" data-lang="en">EN</button>
+        </div>
         <div class="seg">${rangeBtns}</div>
-        <button class="icon-btn" id="refreshBtn" ${state.loading ? 'disabled' : ''}>${state.loading ? '刷新中…' : '↻ 刷新'}</button>
+        <button class="icon-btn" id="refreshBtn" ${state.loading ? 'disabled' : ''}>${state.loading ? tr.refreshing : tr.refresh}</button>
       </div>
     </header>
 
     ${state.error ? `<div class="error-banner">${esc(state.error)}</div>` : ''}
     ${renderQuotaSection()}
 
-    ${!t ? `<section class="panel"><div class="empty">${state.loading ? '正在统计本地会话日志…' : '暂无统计数据'}</div></section>` : `
+    ${!t ? `<section class="panel"><div class="empty">${state.loading ? tr.loadingLogs : tr.noStats}</div></section>` : `
       <section class="kpi-grid">
         <div class="kpi">
-          <div class="kpi-label">总 Token 消耗</div>
+          <div class="kpi-label">${tr.kpiTotal}</div>
           <div class="kpi-value">${fmtTokens(t.totalTokens)}</div>
-          <div class="kpi-sub">${t.calls} 次调用 · ${t.conversationCount} 个会话</div>
+          <div class="kpi-sub">${tr.kpiTotalSub(t.calls, t.conversationCount)}</div>
         </div>
         <div class="kpi highlight">
-          <div class="kpi-label">缓存命中率</div>
+          <div class="kpi-label">${tr.kpiHitRate}</div>
           <div class="kpi-value" style="color:${t.cacheHitRate >= 0.7 ? 'var(--c-cache)' : t.cacheHitRate >= 0.4 ? '#f59e0b' : '#ef4444'}">${fmtPct(t.cacheHitRate)}</div>
-          <div class="kpi-sub">Cold Prefill（缓存=0）：${t.coldPrefills} 次</div>
+          <div class="kpi-sub">${tr.kpiColdSub(t.coldPrefills)}</div>
         </div>
         <div class="kpi">
-          <div class="kpi-label">缓存读取（命中）</div>
+          <div class="kpi-label">${tr.kpiCacheRead}</div>
           <div class="kpi-value" style="color:var(--c-cache)">${fmtTokens(t.cacheReadTokens)}</div>
-          <div class="kpi-sub">占总输入 ${fmtPct(t.cacheHitRate)}</div>
+          <div class="kpi-sub">${tr.kpiCacheReadSub(fmtPct(t.cacheHitRate))}</div>
         </div>
         <div class="kpi">
-          <div class="kpi-label">新增输入（未命中）</div>
+          <div class="kpi-label">${tr.kpiInput}</div>
           <div class="kpi-value" style="color:var(--c-input)">${fmtTokens(t.inputTokens)}</div>
-          <div class="kpi-sub">总输入 ${fmtTokens(t.totalPromptTokens)}</div>
+          <div class="kpi-sub">${tr.kpiInputSub(fmtTokens(t.totalPromptTokens))}</div>
         </div>
         <div class="kpi">
-          <div class="kpi-label">输出 Token</div>
+          <div class="kpi-label">${tr.kpiOutput}</div>
           <div class="kpi-value" style="color:var(--c-output)">${fmtTokens(t.outputTokens)}</div>
-          <div class="kpi-sub">不含缓存读取</div>
+          <div class="kpi-sub">${tr.kpiOutputSub}</div>
         </div>
         <div class="kpi">
-          <div class="kpi-label">平均首字延时 (TTFT)</div>
+          <div class="kpi-label">${tr.kpiTtft}</div>
           <div class="kpi-value">${fmtSec(t.avgTtftMs)}</div>
-          <div class="kpi-sub">均总延时 ${fmtSec(t.avgTotalMs)} · ${t.latencySamples || 0} 样本</div>
+          <div class="kpi-sub">${tr.kpiTtftSub(fmtSec(t.avgTotalMs), t.latencySamples || 0)}</div>
         </div>
         <div class="kpi">
-          <div class="kpi-label">平均输出速度</div>
+          <div class="kpi-label">${tr.kpiSpeed}</div>
           <div class="kpi-value">${fmtSpeed(t.avgTokPerSec)} <span style="font-size:12px;font-weight:500;color:var(--fg-muted)">tok/s</span></div>
-          <div class="kpi-sub">流式阶段加权均值</div>
+          <div class="kpi-sub">${tr.kpiSpeedSub}</div>
         </div>
       </section>
 
@@ -430,20 +633,20 @@ function render() {
           return `
             <div class="section-head">
               <div class="head-left">
-                <span>${isHourly ? '24 小时趋势' : '按天趋势'}</span>
-                <span class="muted">${isHourly ? `${esc(activeDay)} · ${dayCalls} 次调用` : `${stats.timeline.length} 个时间桶`}</span>
+                <span>${isHourly ? tr.trend24h : tr.trendDay}</span>
+                <span class="muted">${isHourly ? `${esc(activeDay)} · ${tr.callsCount(dayCalls)}` : tr.bucketsCount(stats.timeline.length)}</span>
               </div>
               <div class="controls">
                 ${isHourly ? `
                   <div class="day-nav">
-                    <button class="day-btn" id="prevDayBtn" title="前一天">‹</button>
+                    <button class="day-btn" id="prevDayBtn" title="${tr.prevDay}">‹</button>
                     <input type="date" id="dayPicker" class="day-input" value="${esc(activeDay)}" max="${esc(today)}" />
-                    <button class="day-btn" id="nextDayBtn" title="后一天" ${activeDay >= today ? 'disabled' : ''}>›</button>
+                    <button class="day-btn" id="nextDayBtn" title="${tr.nextDay}" ${activeDay >= today ? 'disabled' : ''}>›</button>
                   </div>
                 ` : ''}
                 <div class="seg seg-sm">
-                  <button class="seg-btn ${isHourly ? 'active' : ''}" data-granularity="hour">按小时</button>
-                  <button class="seg-btn ${!isHourly ? 'active' : ''}" data-granularity="day">按天</button>
+                  <button class="seg-btn ${isHourly ? 'active' : ''}" data-granularity="hour">${tr.byHour}</button>
+                  <button class="seg-btn ${!isHourly ? 'active' : ''}" data-granularity="day">${tr.byDay}</button>
                 </div>
               </div>
             </div>
@@ -454,21 +657,21 @@ function render() {
 
       <section class="panel">
         <div class="section-head">
-          <span>按模型分布</span>
-          <span class="muted">${stats.models.length} 个模型</span>
+          <span>${tr.modelsTitle}</span>
+          <span class="muted">${tr.modelsCount(stats.models.length)}</span>
         </div>
         ${renderModels(stats.models)}
       </section>
 
       <section class="panel">
         <div class="section-head">
-          <span>会话明细（点击展开逐轮缓存命中）</span>
+          <span>${tr.convTitle}</span>
           <div class="conv-tools">
-            <input type="text" id="convSearch" placeholder="搜索标题 / ID / 模型" value="${esc(state.search)}" />
+            <input type="text" id="convSearch" placeholder="${tr.searchPlaceholder}" value="${esc(state.search)}" />
             <select id="convSort">
-              <option value="lastTs" ${state.sortBy === 'lastTs' ? 'selected' : ''}>按最近</option>
-              <option value="totalTokens" ${state.sortBy === 'totalTokens' ? 'selected' : ''}>按 Token</option>
-              <option value="coldPrefills" ${state.sortBy === 'coldPrefills' ? 'selected' : ''}>按未命中</option>
+              <option value="lastTs" ${state.sortBy === 'lastTs' ? 'selected' : ''}>${tr.sortRecent}</option>
+              <option value="totalTokens" ${state.sortBy === 'totalTokens' ? 'selected' : ''}>${tr.sortTokens}</option>
+              <option value="coldPrefills" ${state.sortBy === 'coldPrefills' ? 'selected' : ''}>${tr.sortCold}</option>
             </select>
           </div>
         </div>
@@ -482,6 +685,16 @@ function render() {
 }
 
 function bindEvents() {
+  const tr = L();
+
+  document.querySelectorAll('[data-lang]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.lang = btn.dataset.lang;
+      state.langManual = true;
+      render();
+    });
+  });
+
   document.querySelectorAll('[data-range]').forEach((btn) => {
     btn.addEventListener('click', () => loadStats(btn.dataset.range, state.granularity, state.selectedDay));
   });
@@ -563,13 +776,13 @@ function bindEvents() {
         tooltip.innerHTML = `
           <div class="tt-head">
             <span class="tt-label">${esc(b.label)}</span>
-            <span class="tt-calls">${b.calls} 次调用</span>
+            <span class="tt-calls">${tr.callsCount(b.calls)}</span>
           </div>
-          <div class="tt-row"><span>总计 Token</span><strong>${fmtTokens(b.totalTokens)}</strong></div>
-          <div class="tt-row"><span><i style="background:var(--c-cache)"></i>缓存读取</span><strong>${fmtTokens(b.cacheReadTokens)}</strong></div>
-          <div class="tt-row"><span><i style="background:var(--c-input)"></i>新增输入</span><strong>${fmtTokens(b.inputTokens)}</strong></div>
-          <div class="tt-row"><span><i style="background:var(--c-output)"></i>输出 Token</span><strong>${fmtTokens(b.outputTokens)}</strong></div>
-          <div class="tt-row tt-sep"><span>缓存命中率</span><strong class="${b.calls === 0 ? 'muted' : b.cacheHitRate >= 0.7 ? 'good-text' : b.cacheHitRate >= 0.4 ? 'warn-text' : 'bad-text'}">${b.calls === 0 ? '-' : fmtPct(b.cacheHitRate)}</strong></div>
+          <div class="tt-row"><span>${tr.ttTotal}</span><strong>${fmtTokens(b.totalTokens)}</strong></div>
+          <div class="tt-row"><span><i style="background:var(--c-cache)"></i>${tr.ttCache}</span><strong>${fmtTokens(b.cacheReadTokens)}</strong></div>
+          <div class="tt-row"><span><i style="background:var(--c-input)"></i>${tr.ttInput}</span><strong>${fmtTokens(b.inputTokens)}</strong></div>
+          <div class="tt-row"><span><i style="background:var(--c-output)"></i>${tr.ttOutput}</span><strong>${fmtTokens(b.outputTokens)}</strong></div>
+          <div class="tt-row tt-sep"><span>${tr.ttHitRate}</span><strong class="${b.calls === 0 ? 'muted' : b.cacheHitRate >= 0.7 ? 'good-text' : b.cacheHitRate >= 0.4 ? 'warn-text' : 'bad-text'}">${b.calls === 0 ? '-' : fmtPct(b.cacheHitRate)}</strong></div>
         `;
         tooltip.hidden = false;
         positionTooltip(e);
@@ -625,7 +838,7 @@ function bindEvents() {
             state.detailCache.set(convId, res.structuredContent);
           }
         } catch (err) {
-          state.error = `读取会话明细失败: ${err?.message || err}`;
+          state.error = L().errDetail(err?.message || err);
         } finally {
           state.detailLoadingId = null;
         }
@@ -657,7 +870,7 @@ async function loadStats(range, granularity = state.granularity, day = state.sel
       }
     }
   } catch (err) {
-    state.error = `刷新统计失败: ${err?.message || err}`;
+    state.error = L().errStats(err?.message || err);
   } finally {
     state.loading = false;
     render();
@@ -704,6 +917,13 @@ app.ontoolresult = (result) => {
 app.onhostcontextchanged = (ctx) => {
   if (ctx.theme) applyDocumentTheme(ctx.theme);
   if (ctx.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+  if (ctx.locale && !state.langManual) {
+    const next = detectLang(ctx.locale);
+    if (next !== state.lang) {
+      state.lang = next;
+      render();
+    }
+  }
 };
 
 async function init() {
@@ -712,6 +932,10 @@ async function init() {
   const ctx = app.getHostContext();
   if (ctx?.theme) applyDocumentTheme(ctx.theme);
   if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+  if (ctx?.locale && !state.langManual) {
+    state.lang = detectLang(ctx.locale);
+    render();
+  }
   if (!state.stats) {
     loadStats(state.range);
     loadQuota();
@@ -719,6 +943,6 @@ async function init() {
 }
 
 init().catch((err) => {
-  state.error = `初始化失败: ${err?.message || err}`;
+  state.error = L().errInit(err?.message || err);
   render();
 });

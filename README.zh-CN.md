@@ -9,13 +9,13 @@
 ## 效果图
 
 ### 深色主题 — 7 天总览与按天趋势
-![深色主题总览](assets/dashboard-dark.png)
+![深色主题总览](assets/dashboard-dark-zh.png)
 
 ### 24 小时趋势与悬停明细卡片
-![24 小时趋势与悬停提示](assets/dashboard-24h-tooltip.png)
+![24 小时趋势与悬停提示](assets/dashboard-24h-tooltip-zh.png)
 
 ### 浅色主题（自动跟随宿主外观）
-![浅色主题总览](assets/dashboard-light.png)
+![浅色主题总览](assets/dashboard-light-zh.png)
 
 ## 核心功能
 
@@ -24,7 +24,7 @@
 - **趋势图**：支持 `今天`、`7 天`、`30 天`、`全部` 切换，并可手动切换 **`按小时`（按天翻看任意日期的 24 小时 `00:00`–`23:00` 趋势）** 与 **`按天`** 视图；使用原生内联 SVG 堆叠柱状图（零第三方图表库依赖），鼠标悬停即时显示自定义明细卡片。
 - **按模型分布**：展示各模型的调用次数、总 Token、缓存/输入/输出拆分、均 TTFT、均总延时、`tok/s`、未命中次数与命中率进度条。
 - **会话与逐轮明细**：支持按标题 / ID / 模型搜索，以及按最近 / 总 Token / 未命中次数排序；点击任意会话展开逐轮明细，高亮标记 `Cold`（`cache = 0`）步骤，悬停输出 Token 可见**思考 / 正文与工具**拆分。
-- **自适应主题单文件 UI**：基于官方 `@modelcontextprotocol/ext-apps` SDK 构建，自动跟随宿主浅色 / 深色主题，打包为单个自包含 HTML（无外网请求，符合默认 CSP `default-src 'none'`）。
+- **自适应主题与双语单文件 UI**：基于官方 `@modelcontextprotocol/ext-apps` SDK 构建，自动跟随宿主浅色 / 深色主题与语言（支持右上角 `中 | EN` 手动切换），打包为单个自包含 HTML（无外网请求，符合默认 CSP `default-src 'none'`）。
 
 ## 合规性对比（vs CDP 注入方案）
 
