@@ -41,10 +41,15 @@ const I18N = {
     kpiInputSub: (p) => `总输入 ${p}`,
     kpiOutput: '输出 Token',
     kpiOutputSub: '不含缓存读取',
+    kpiCost: 'API 等值金额',
+    kpiCostSaved: (s) => `缓存节省 ${s}`,
     kpiTtft: '平均首字延时 (TTFT)',
     kpiTtftSub: (t, n) => `均总延时 ${t} · ${n} 样本`,
     kpiSpeed: '平均输出速度',
     kpiSpeedSub: '流式阶段加权均值',
+    quotaUsdFull: (spent, rem, total) => `已用 ${spent} · 剩 ~${rem}（约 ${total}）`,
+    quotaUsdSpentOnly: (spent) => `已用 ${spent} · 消耗≥1%后估算总额`,
+    quotaEstNote: '按当前窗口已用 ÷ 已用%估算',
     trend24h: '24 小时趋势',
     trendDay: '按天趋势',
     callsCount: (n) => `${n} 次调用`,
@@ -63,6 +68,8 @@ const I18N = {
     ttCache: '缓存读取',
     ttInput: '新增输入',
     ttOutput: '输出 Token',
+    ttCost: '等值金额',
+    ttSaved: '缓存节省',
     ttHitRate: '缓存命中率',
     modelsTitle: '按模型分布',
     modelsCount: (n) => `${n} 个模型`,
@@ -73,6 +80,7 @@ const I18N = {
     colCache: '缓存读取',
     colInput: '新增输入',
     colOutput: '输出',
+    colCost: '金额',
     colAvgTtft: '均 TTFT',
     colAvgTotal: '均总延时',
     colColdZero: '未命中(0)',
@@ -80,10 +88,12 @@ const I18N = {
     convTitle: '会话明细（点击展开逐轮缓存命中）',
     searchPlaceholder: '搜索标题 / ID / 模型',
     sortRecent: '按最近',
+    sortCost: '按金额',
     sortTokens: '按 Token',
     sortCold: '按未命中',
     noMatchedConv: '没有匹配的会话',
     chipTotal: '总计',
+    chipCost: '金额',
     chipTtft: '均TTFT',
     chipHit: '命中率',
     chipCold: '未命中',
@@ -132,10 +142,15 @@ const I18N = {
     kpiInputSub: (p) => `Total prompt ${p}`,
     kpiOutput: 'Output Tokens',
     kpiOutputSub: 'Excl. cache reads',
+    kpiCost: 'API Equiv. Cost',
+    kpiCostSaved: (s) => `Saved ${s} via cache`,
     kpiTtft: 'Avg TTFT',
     kpiTtftSub: (t, n) => `Avg total ${t} · ${n} samples`,
     kpiSpeed: 'Avg Speed',
     kpiSpeedSub: 'Weighted streaming mean',
+    quotaUsdFull: (spent, rem, total) => `Used ${spent} · Left ~${rem} (est. ${total})`,
+    quotaUsdSpentOnly: (spent) => `Used ${spent} · est. available at ≥1%`,
+    quotaEstNote: 'Est. from local spend ÷ used %',
     trend24h: '24-Hour Trend',
     trendDay: 'Daily Trend',
     callsCount: (n) => `${n} calls`,
@@ -154,6 +169,8 @@ const I18N = {
     ttCache: 'Cache read',
     ttInput: 'Uncached input',
     ttOutput: 'Output tokens',
+    ttCost: 'API cost',
+    ttSaved: 'Cache saved',
     ttHitRate: 'Cache hit rate',
     modelsTitle: 'Model Breakdown',
     modelsCount: (n) => `${n} models`,
@@ -164,6 +181,7 @@ const I18N = {
     colCache: 'Cache Read',
     colInput: 'Input',
     colOutput: 'Output',
+    colCost: 'Cost',
     colAvgTtft: 'Avg TTFT',
     colAvgTotal: 'Avg Total',
     colColdZero: 'Cold(0)',
@@ -171,10 +189,12 @@ const I18N = {
     convTitle: 'Conversations (click to expand step details)',
     searchPlaceholder: 'Search title / ID / model',
     sortRecent: 'Recent',
+    sortCost: 'Cost',
     sortTokens: 'Tokens',
     sortCold: 'Cold',
     noMatchedConv: 'No matching conversations',
     chipTotal: 'Total',
+    chipCost: 'Cost',
     chipTtft: 'TTFT',
     chipHit: 'Hit',
     chipCold: 'Cold',
@@ -263,6 +283,14 @@ function fmtSpeed(tps) {
   return `${tps.toFixed(1)}`;
 }
 
+function fmtUsd(usd, fine = false) {
+  if (typeof usd !== 'number' || !Number.isFinite(usd)) return '-';
+  if (usd === 0) return '$0.00';
+  if (fine && usd < 0.01) return `$${usd.toFixed(4)}`;
+  if (usd < 1) return `$${usd.toFixed(3)}`;
+  return `$${usd.toFixed(2)}`;
+}
+
 function fmtTime(isoOrTs) {
   if (!isoOrTs) return '-';
   const d = new Date(isoOrTs);
@@ -308,6 +336,11 @@ function renderQuotaSection() {
       const pct = Math.round(frac * 100);
       const label = b.window === '5h' ? tr.w5h : b.window === 'weekly' ? tr.wWeekly : b.name;
       const color = quotaColor(frac);
+      const usdLine = typeof b.spentUsd === 'number'
+        ? (typeof b.estimatedTotalUsd === 'number' && typeof b.estimatedRemainingUsd === 'number'
+          ? tr.quotaUsdFull(fmtUsd(b.spentUsd), fmtUsd(b.estimatedRemainingUsd), fmtUsd(b.estimatedTotalUsd))
+          : tr.quotaUsdSpentOnly(fmtUsd(b.spentUsd)))
+        : '';
       return `
         <div class="quota-row">
           <div class="quota-meta">
@@ -315,7 +348,10 @@ function renderQuotaSection() {
             <span class="quota-val" style="color:${color}">${pct}%</span>
           </div>
           <div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${color}"></div></div>
-          <div class="quota-reset">${esc(fmtResetCountdown(b.resetTime))}</div>
+          <div class="quota-reset-line">
+            <span>${esc(fmtResetCountdown(b.resetTime))}</span>
+            ${usdLine ? `<span class="quota-usd">${esc(usdLine)}</span>` : ''}
+          </div>
         </div>
       `;
     }).join('');
@@ -331,7 +367,7 @@ function renderQuotaSection() {
     <section class="panel">
       <div class="section-head">
         <span>${tr.quotaTitle}</span>
-        <span class="muted">${esc(fmtTime(state.quota.fetchedAt))}</span>
+        <span class="muted">${esc(tr.quotaEstNote)} · ${esc(fmtTime(state.quota.fetchedAt))}</span>
       </div>
       <div class="quota-grid">${cards}</div>
     </section>
@@ -404,6 +440,9 @@ function renderModels(models) {
   const rows = models.map((m) => {
     const pct = (m.cacheHitRate * 100).toFixed(1);
     const barColor = m.cacheHitRate >= 0.7 ? 'var(--c-cache)' : m.cacheHitRate >= 0.4 ? '#f59e0b' : '#ef4444';
+    const priceTip = m.pricing
+      ? `$${m.pricing.input} / $${m.pricing.cacheRead} / $${m.pricing.output} per 1M (in / cache / out)`
+      : '';
     return `
       <tr>
         <td class="mono">${esc(m.model)}</td>
@@ -412,6 +451,7 @@ function renderModels(models) {
         <td class="num">${fmtTokens(m.cacheReadTokens)}</td>
         <td class="num">${fmtTokens(m.inputTokens)}</td>
         <td class="num">${fmtTokens(m.outputTokens)}</td>
+        <td class="num cost-text" title="${esc(priceTip)}">${m.pricing ? fmtUsd(m.costUsd) : '-'}</td>
         <td class="num">${fmtSec(m.avgTtftMs)}</td>
         <td class="num">${fmtSec(m.avgTotalMs)}</td>
         <td class="num strong">${m.avgTokPerSec !== null ? `${fmtSpeed(m.avgTokPerSec)}` : '-'}</td>
@@ -435,6 +475,7 @@ function renderModels(models) {
             <th class="num">${tr.colCache}</th>
             <th class="num">${tr.colInput}</th>
             <th class="num">${tr.colOutput}</th>
+            <th class="num">${tr.colCost}</th>
             <th class="num">${tr.colAvgTtft}</th>
             <th class="num">${tr.colAvgTotal}</th>
             <th class="num">tok/s</th>
@@ -457,7 +498,13 @@ function renderConvDetail(convId) {
   if (!detail || !detail.steps || detail.steps.length === 0) {
     return `<div class="detail-box muted">${tr.noSteps}</div>`;
   }
-  const rows = detail.steps.map((s) => {
+  const orderedSteps = [...detail.steps].sort((a, b) => {
+    const ta = a.createdAt ? Date.parse(a.createdAt) : 0;
+    const tb = b.createdAt ? Date.parse(b.createdAt) : 0;
+    if (tb !== ta) return tb - ta;
+    return (b.stepIndex ?? 0) - (a.stepIndex ?? 0);
+  });
+  const rows = orderedSteps.map((s) => {
     const outTip = s.thinkingTokens !== null && s.responseTokens !== null
       ? tr.stepTip(fmtTokens(s.thinkingTokens), fmtTokens(s.responseTokens))
       : '';
@@ -469,6 +516,7 @@ function renderConvDetail(convId) {
       <td class="num">${fmtTokens(s.cacheReadTokens)}</td>
       <td class="num">${fmtTokens(s.inputTokens)}</td>
       <td class="num" title="${esc(outTip)}">${fmtTokens(s.outputTokens)}</td>
+      <td class="num cost-text">${fmtUsd(s.costUsd, true)}</td>
       <td class="num">${fmtSec(s.ttftMs)}</td>
       <td class="num">${fmtSec(s.totalMs)}</td>
       <td class="num strong">${fmtSpeed(s.tokPerSec)}</td>
@@ -489,6 +537,7 @@ function renderConvDetail(convId) {
               <th class="num">${tr.colCache}</th>
               <th class="num">${tr.colInput}</th>
               <th class="num">${tr.colOutput}</th>
+              <th class="num">${tr.colCost}</th>
               <th class="num">TTFT</th>
               <th class="num">${tr.colTotalLat}</th>
               <th class="num">tok/s</th>
@@ -513,6 +562,7 @@ function renderConversations(conversations) {
   });
 
   list = [...list].sort((a, b) => {
+    if (state.sortBy === 'costUsd') return (b.costUsd ?? 0) - (a.costUsd ?? 0);
     if (state.sortBy === 'totalTokens') return b.totalTokens - a.totalTokens;
     if (state.sortBy === 'coldPrefills') return b.coldPrefills - a.coldPrefills;
     return b.lastTs - a.lastTs;
@@ -536,6 +586,7 @@ function renderConversations(conversations) {
             </div>
           </div>
           <div class="conv-metrics">
+            <div class="metric-chip"><span>${tr.chipCost}</span><strong class="cost-text">${fmtUsd(c.costUsd)}</strong></div>
             <div class="metric-chip"><span>${tr.chipTotal}</span><strong>${fmtTokens(c.totalTokens)}</strong></div>
             <div class="metric-chip"><span>${tr.chipTtft}</span><strong>${fmtSec(c.avgTtftMs)}</strong></div>
             <div class="metric-chip"><span>tok/s</span><strong>${fmtSpeed(c.avgTokPerSec)}</strong></div>
@@ -591,6 +642,11 @@ function render() {
           <div class="kpi-label">${tr.kpiTotal}</div>
           <div class="kpi-value">${fmtTokens(t.totalTokens)}</div>
           <div class="kpi-sub">${tr.kpiTotalSub(t.calls, t.conversationCount)}</div>
+        </div>
+        <div class="kpi cost-card">
+          <div class="kpi-label">${tr.kpiCost}</div>
+          <div class="kpi-value cost-text">${fmtUsd(t.costUsd)}</div>
+          <div class="kpi-sub">${tr.kpiCostSaved(fmtUsd(t.cacheSavedUsd))}</div>
         </div>
         <div class="kpi highlight">
           <div class="kpi-label">${tr.kpiHitRate}</div>
@@ -670,6 +726,7 @@ function render() {
             <input type="text" id="convSearch" placeholder="${tr.searchPlaceholder}" value="${esc(state.search)}" />
             <select id="convSort">
               <option value="lastTs" ${state.sortBy === 'lastTs' ? 'selected' : ''}>${tr.sortRecent}</option>
+              <option value="costUsd" ${state.sortBy === 'costUsd' ? 'selected' : ''}>${tr.sortCost}</option>
               <option value="totalTokens" ${state.sortBy === 'totalTokens' ? 'selected' : ''}>${tr.sortTokens}</option>
               <option value="coldPrefills" ${state.sortBy === 'coldPrefills' ? 'selected' : ''}>${tr.sortCold}</option>
             </select>
@@ -782,7 +839,9 @@ function bindEvents() {
           <div class="tt-row"><span><i style="background:var(--c-cache)"></i>${tr.ttCache}</span><strong>${fmtTokens(b.cacheReadTokens)}</strong></div>
           <div class="tt-row"><span><i style="background:var(--c-input)"></i>${tr.ttInput}</span><strong>${fmtTokens(b.inputTokens)}</strong></div>
           <div class="tt-row"><span><i style="background:var(--c-output)"></i>${tr.ttOutput}</span><strong>${fmtTokens(b.outputTokens)}</strong></div>
-          <div class="tt-row tt-sep"><span>${tr.ttHitRate}</span><strong class="${b.calls === 0 ? 'muted' : b.cacheHitRate >= 0.7 ? 'good-text' : b.cacheHitRate >= 0.4 ? 'warn-text' : 'bad-text'}">${b.calls === 0 ? '-' : fmtPct(b.cacheHitRate)}</strong></div>
+          <div class="tt-row tt-sep"><span>${tr.ttCost}</span><strong class="cost-text">${b.calls === 0 ? '-' : fmtUsd(b.costUsd)}</strong></div>
+          <div class="tt-row"><span>${tr.ttSaved}</span><strong class="good-text">${b.calls === 0 ? '-' : fmtUsd(b.cacheSavedUsd)}</strong></div>
+          <div class="tt-row"><span>${tr.ttHitRate}</span><strong class="${b.calls === 0 ? 'muted' : b.cacheHitRate >= 0.7 ? 'good-text' : b.cacheHitRate >= 0.4 ? 'warn-text' : 'bad-text'}">${b.calls === 0 ? '-' : fmtPct(b.cacheHitRate)}</strong></div>
         `;
         tooltip.hidden = false;
         positionTooltip(e);

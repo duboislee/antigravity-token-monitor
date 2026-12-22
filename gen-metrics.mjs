@@ -6,9 +6,13 @@ import { DatabaseSync } from 'node:sqlite';
 const CONVERSATIONS_DIR =
   process.env.ANTIGRAVITY_CONVERSATIONS_DIR ||
   path.join(os.homedir(), '.gemini', 'antigravity', 'conversations');
+const SUMMARIES_DB =
+  process.env.ANTIGRAVITY_SUMMARIES_DB ||
+  path.join(os.homedir(), '.gemini', 'antigravity', 'conversation_summaries.db');
 
 // Keyed by convId -> { sig, entries, byLastStepIndex }
 const dbCache = new Map();
+let titlesCache = { sig: '', map: new Map() };
 
 function readVarint(buf, i) {
   let val = 0n;
@@ -187,5 +191,37 @@ export function loadGenMetrics(convId) {
 export function pruneGenMetricsCache(liveIds) {
   for (const key of dbCache.keys()) {
     if (!liveIds.has(key)) dbCache.delete(key);
+  }
+}
+
+export function loadConversationTitles() {
+  if (!fs.existsSync(SUMMARIES_DB)) return new Map();
+  const sig = getFileSig(SUMMARIES_DB);
+  if (titlesCache.sig === sig && titlesCache.map.size > 0) return titlesCache.map;
+
+  let db;
+  try {
+    db = new DatabaseSync(SUMMARIES_DB, { readOnly: true });
+    const rows = db.prepare('SELECT conversation_id, title, agent_name FROM conversation_summaries').all();
+    const map = new Map();
+    for (const r of rows) {
+      if (!r.conversation_id) continue;
+      const t = (r.title || '').trim();
+      const agent = (r.agent_name || '').trim();
+      if (t) map.set(r.conversation_id, t);
+      else if (agent) map.set(r.conversation_id, agent);
+    }
+    titlesCache = { sig, map };
+    return map;
+  } catch {
+    return titlesCache.map;
+  } finally {
+    if (db) {
+      try {
+        db.close();
+      } catch {
+        // ignore close errors on read-only handle
+      }
+    }
   }
 }

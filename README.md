@@ -26,11 +26,12 @@ A **100% local, read-only MCP App plugin** for **Google Antigravity** that displ
 
 ## Features
 
-- **Official Model Quotas**: Reads `5h` / `weekly` remaining percentages and reset countdowns via the official read-only command `agy usage --json`.
-- **KPI Overview**: Total tokens, prompt cache hit rate, cache read tokens, uncached input tokens, output tokens, cold prefills (`cache = 0`), average TTFT, average total latency, and weighted average streaming speed (`tok/s`).
-- **Trend Chart**: Switch between `Today`, `7D`, `30D`, and `All`, and manually toggle **Hourly (24h per-day picker `00:00`–`23:00`)** vs. **Daily** view. Built with native inline SVG stacked bars (zero third-party charting libraries) and an instant custom hover tooltip showing exact token breakdown and cache hit rate.
-- **Model Breakdown**: Per-model call count, total tokens, cache/input/output split, average TTFT, average total latency, `tok/s`, cold prefill count, and cache hit rate bar.
-- **Conversation & Step Details**: Search and sort by recency, total tokens, or cold prefills. Expand any conversation to inspect per-step metrics with `Cold` (`cache = 0`) badges and hover tooltips showing **thinking vs. response/tool** output token breakdown.
+- **Official Model Quotas & Cost Estimate**: Reads `5h` / `weekly` remaining percentages and reset countdowns via the official read-only command `agy usage --json`, plus estimated **used / remaining / total USD** per window based on local API-equivalent spend ÷ used %.
+- **API Cost & Cache Savings**: Converts token usage to USD using official Google Gemini API & Anthropic Claude API list rates (`0.05×` cache read), showing total cost, **saved via cache**, per-model cost (hover for unit rates), per-conversation cost (with `Sort by Cost`), and per-step cost.
+- **KPI Overview**: Total tokens, API-equivalent cost & cache savings, prompt cache hit rate, cache read tokens, uncached input tokens, output tokens, cold prefills (`cache = 0`), average TTFT, average total latency, and weighted average streaming speed (`tok/s`).
+- **Trend Chart**: Switch between `Today`, `7D`, `30D`, and `All`, and manually toggle **Hourly (24h per-day picker `00:00`–`23:00`)** vs. **Daily** view. Built with native inline SVG stacked bars (zero third-party charting libraries) and an instant custom hover tooltip showing exact token breakdown, API cost, cache savings, and hit rate.
+- **Model Breakdown**: Per-model call count, total tokens, cache/input/output split, API cost, average TTFT, average total latency, `tok/s`, cold prefill count, and cache hit rate bar.
+- **Conversation & Step Details**: Displays real sidebar conversation titles (from read-only `conversation_summaries.db`, falling back to `transcript.jsonl`), searchable and sortable by recency, cost, total tokens, or cold prefills. Expand any conversation to inspect **reverse-chronological** step details with a **sticky table header**, `Cold` (`cache = 0`) badges, and hover tooltips showing **thinking vs. response/tool** output token breakdown.
 - **Theme-aware & Bilingual Single-file UI**: Built with the official `@modelcontextprotocol/ext-apps` SDK, automatically follows the host light/dark theme and locale (with a `中 | EN` toggle), and bundles into a single self-contained HTML file with no external network requests (compliant with the default CSP `default-src 'none'`).
 
 ## Why MCP App (vs. CDP Injection)
@@ -85,7 +86,16 @@ Antigravity automatically discovers the plugin without a restart (or refresh `to
    - Per-step `tok/s`: `outputTokens / (streamMs / 1000)` (filters `streamMs < 100ms` short tails to avoid spikes)
    - Aggregate `tok/s`: weighted streaming mean `sum(outputTokens) / sum(streamSec)` (filters `< 200ms` samples)
    - > **Note**: `gen_metadata` uses an internal, undocumented Protobuf schema. If a future Antigravity update changes field numbers, the plugin gracefully falls back to `transcript.jsonl` token and cache metrics.
-3. **Model Quotas** (optional)
+3. **Conversation Titles** (read-only `~/.gemini/antigravity/conversation_summaries.db`)
+   - Reads the official `title` column (falling back to `agent_name`, then the first `USER_EXPLICIT` message in `transcript.jsonl`).
+4. **API Pricing & Quota Estimates** (`pricing.mjs`, USD per 1M tokens)
+   - `gemini-4-hydrogen` / `gemini-helium`: `$1.50` / `$0.075` / `$7.50` (input / cache read / output)
+   - `gemini-4-neon`: `$3.00` / `$0.15` / `$15.00`
+   - `gemini-4-carbon`: `$4.00` / `$0.20` / `$20.00`
+   - `claude-sonnet-5-5`: `$2.00` / `$0.10` / `$10.00`
+   - `claude-opus-5-5`: `$4.00` / `$0.20` / `$20.00`
+   - Quota window USD totals/remaining are estimated as `localSpentUsd / usedFraction` only when `usedFraction >= 1%`.
+5. **Model Quotas** (optional)
    - Calls the official read-only command `agy usage --json`.
 
 ## Privacy

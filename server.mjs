@@ -7,7 +7,8 @@ import os from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { loadGenMetrics, pruneGenMetricsCache } from './gen-metrics.mjs';
+import { loadConversationTitles, loadGenMetrics, pruneGenMetricsCache } from './gen-metrics.mjs';
+import { computeStepCost, getModelPricing, getQuotaGroupKey } from './pricing.mjs';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -47,7 +48,7 @@ function parseTranscriptFile(convId, filePath) {
       continue;
     }
 
-    if (!title && obj.source === 'user' && obj.content) {
+    if (!title && (obj.source === 'USER_EXPLICIT' || obj.source === 'user') && obj.content) {
       title = extractTitle(obj.content);
     }
 
@@ -87,6 +88,7 @@ function loadAllTranscripts() {
   const liveIds = new Set();
   const conversations = [];
 
+  const titles = loadConversationTitles();
   for (const ent of entries) {
     if (!ent.isDirectory()) continue;
     const convId = ent.name;
@@ -95,7 +97,8 @@ function loadAllTranscripts() {
     liveIds.add(convId);
     const parsed = parseTranscriptFile(convId, logPath);
     if (parsed.steps.length > 0) {
-      conversations.push({ convId, ...parsed });
+      const displayTitle = titles.get(convId) || parsed.title || convId.slice(0, 8);
+      conversations.push({ convId, ...parsed, title: displayTitle });
     }
   }
 
@@ -118,8 +121,10 @@ function attachLatencyMetrics(convId, steps) {
     const tokPerSec = m.streamMs !== null && m.streamMs >= 100 && s.outputTokens > 0
       ? s.outputTokens / (m.streamMs / 1000)
       : null;
+    const resolvedModel = (s.model === 'unknown' || !s.model) && m.modelName ? m.modelName : s.model;
     return {
       ...s,
+      model: resolvedModel,
       ttftMs: m.ttftMs,
       streamMs: m.streamMs,
       totalMs: m.totalMs,
@@ -191,6 +196,9 @@ function computeStats(range = '7d', granularity, day) {
     cacheReadTokens: 0,
     outputTokens: 0,
     coldPrefills: 0,
+    costUsd: 0,
+    cacheSavedUsd: 0,
+    unpricedCalls: 0,
   };
   const totalLat = makeLatencyAcc();
   const byModel = new Map();
@@ -204,6 +212,8 @@ function computeStats(range = '7d', granularity, day) {
         inputTokens: 0,
         cacheReadTokens: 0,
         outputTokens: 0,
+        costUsd: 0,
+        cacheSavedUsd: 0,
       });
     }
   }
@@ -216,11 +226,17 @@ function computeStats(range = '7d', granularity, day) {
     let cCache = 0;
     let cOut = 0;
     let cCold = 0;
+    let cCost = 0;
+    let cSaved = 0;
     let lastTs = 0;
     const cModels = new Set();
     const cLat = makeLatencyAcc();
 
     for (const s of stepsWithLatency) {
+      const costInfo = computeStepCost(s.model, s.inputTokens, s.cacheReadTokens, s.outputTokens);
+      const stepCost = costInfo.costUsd ?? 0;
+      const stepSaved = costInfo.cacheSavedUsd ?? 0;
+
       // In hourly mode, always populate the selected day's 24-hour trend regardless of top range filter.
       if (hourly && s.ts && formatLocalDate(s.ts) === selectedDay) {
         const key = formatHourKey(s.ts);
@@ -229,6 +245,8 @@ function computeStats(range = '7d', granularity, day) {
         b.inputTokens += s.inputTokens;
         b.cacheReadTokens += s.cacheReadTokens;
         b.outputTokens += s.outputTokens;
+        b.costUsd += stepCost;
+        b.cacheSavedUsd += stepSaved;
       }
 
       if (cutoff && s.ts && s.ts < cutoff) continue;
@@ -238,6 +256,8 @@ function computeStats(range = '7d', granularity, day) {
       cIn += s.inputTokens;
       cCache += s.cacheReadTokens;
       cOut += s.outputTokens;
+      cCost += stepCost;
+      cSaved += stepSaved;
       const isCold = s.cacheReadTokens === 0 && s.inputTokens > 0;
       if (isCold) cCold += 1;
       if (s.ts > lastTs) lastTs = s.ts;
@@ -248,6 +268,9 @@ function computeStats(range = '7d', granularity, day) {
       totals.inputTokens += s.inputTokens;
       totals.cacheReadTokens += s.cacheReadTokens;
       totals.outputTokens += s.outputTokens;
+      totals.costUsd += stepCost;
+      totals.cacheSavedUsd += stepSaved;
+      if (costInfo.costUsd === null) totals.unpricedCalls += 1;
       if (isCold) totals.coldPrefills += 1;
       addLatencySample(totalLat, s);
 
@@ -258,12 +281,16 @@ function computeStats(range = '7d', granularity, day) {
         cacheReadTokens: 0,
         outputTokens: 0,
         coldPrefills: 0,
+        costUsd: 0,
+        cacheSavedUsd: 0,
         _lat: makeLatencyAcc(),
       };
       m.calls += 1;
       m.inputTokens += s.inputTokens;
       m.cacheReadTokens += s.cacheReadTokens;
       m.outputTokens += s.outputTokens;
+      m.costUsd += stepCost;
+      m.cacheSavedUsd += stepSaved;
       if (isCold) m.coldPrefills += 1;
       addLatencySample(m._lat, s);
       byModel.set(s.model, m);
@@ -276,11 +303,15 @@ function computeStats(range = '7d', granularity, day) {
           inputTokens: 0,
           cacheReadTokens: 0,
           outputTokens: 0,
+          costUsd: 0,
+          cacheSavedUsd: 0,
         };
         b.calls += 1;
         b.inputTokens += s.inputTokens;
         b.cacheReadTokens += s.cacheReadTokens;
         b.outputTokens += s.outputTokens;
+        b.costUsd += stepCost;
+        b.cacheSavedUsd += stepSaved;
         byBucket.set(key, b);
       }
     }
@@ -298,6 +329,8 @@ function computeStats(range = '7d', granularity, day) {
         totalTokens: promptTotal + cOut,
         cacheHitRate: promptTotal > 0 ? cCache / promptTotal : 0,
         coldPrefills: cCold,
+        costUsd: cCost,
+        cacheSavedUsd: cSaved,
         models: Array.from(cModels),
         ...finalizeLatency(cLat),
       });
@@ -311,10 +344,12 @@ function computeStats(range = '7d', granularity, day) {
   const models = Array.from(byModel.values())
     .map(({ _lat, ...m }) => {
       const p = m.inputTokens + m.cacheReadTokens;
+      const pricing = getModelPricing(m.model);
       return {
         ...m,
         totalTokens: p + m.outputTokens,
         cacheHitRate: p > 0 ? m.cacheReadTokens / p : 0,
+        pricing: pricing ? { input: pricing.input, cacheRead: pricing.cacheRead, output: pricing.output, label: pricing.label } : null,
         ...finalizeLatency(_lat),
       };
     })
@@ -363,11 +398,13 @@ function getConversationDetail(convId) {
     return { convId, title: convId.slice(0, 8), steps: [] };
   }
   const stepsWithLatency = attachLatencyMetrics(convId, entry.steps);
+  const titles = loadConversationTitles();
   return {
     convId,
-    title: entry.title,
+    title: titles.get(convId) || entry.title,
     steps: stepsWithLatency.map((s) => {
       const promptTotal = s.inputTokens + s.cacheReadTokens;
+      const costInfo = computeStepCost(s.model, s.inputTokens, s.cacheReadTokens, s.outputTokens);
       return {
         stepIndex: s.stepIndex,
         createdAt: s.createdAt,
@@ -380,6 +417,8 @@ function getConversationDetail(convId) {
         totalTokens: promptTotal + s.outputTokens,
         cacheHitRate: promptTotal > 0 ? s.cacheReadTokens / promptTotal : 0,
         isColdPrefill: s.cacheReadTokens === 0 && s.inputTokens > 0,
+        costUsd: costInfo.costUsd,
+        cacheSavedUsd: costInfo.cacheSavedUsd,
         ttftMs: s.ttftMs ?? null,
         streamMs: s.streamMs ?? null,
         totalMs: s.totalMs ?? null,
@@ -389,25 +428,78 @@ function getConversationDetail(convId) {
   };
 }
 
+function computeWindowSpend(conversations, groupKey, windowStartMs) {
+  let spentUsd = 0;
+  let calls = 0;
+  let totalTokens = 0;
+  for (const conv of conversations) {
+    const steps = attachLatencyMetrics(conv.convId, conv.steps);
+    for (const s of steps) {
+      if (!s.ts || s.ts < windowStartMs) continue;
+      const costInfo = computeStepCost(s.model, s.inputTokens, s.cacheReadTokens, s.outputTokens);
+      if (costInfo.group !== groupKey) continue;
+      spentUsd += costInfo.costUsd ?? 0;
+      calls += 1;
+      totalTokens += s.inputTokens + s.cacheReadTokens + s.outputTokens;
+    }
+  }
+  return { spentUsd, calls, totalTokens };
+}
+
 async function fetchQuotaStatus() {
   const bin = fs.existsSync(AGY_BIN) ? AGY_BIN : 'agy';
   try {
     const { stdout } = await execFileAsync(bin, ['usage', '--json'], { timeout: 10_000 });
     const data = JSON.parse(stdout);
     const groups = data?.command?.data?.groups ?? [];
+    const conversations = loadAllTranscripts();
     return {
       ok: true,
       fetchedAt: new Date().toISOString(),
-      groups: groups.map((g) => ({
-        name: g.name,
-        buckets: (g.buckets ?? []).map((b) => ({
-          id: b.id,
-          name: b.name,
-          window: b.window,
-          remainingFraction: b.remaining_fraction ?? null,
-          resetTime: b.reset_time ?? null,
-        })),
-      })),
+      groups: groups.map((g) => {
+        const groupKey = getQuotaGroupKey(g.name);
+        return {
+          name: g.name,
+          buckets: (g.buckets ?? []).map((b) => {
+            const remFrac = typeof b.remaining_fraction === 'number' ? b.remaining_fraction : null;
+            const resetTime = b.reset_time ?? null;
+            const windowMs = b.window === '5h' ? 5 * 3600_000 : b.window === 'weekly' ? 7 * 86400_000 : null;
+            let spentUsd = null;
+            let windowCalls = 0;
+            let estimatedTotalUsd = null;
+            let estimatedRemainingUsd = null;
+
+            if (groupKey && resetTime && windowMs) {
+              const resetMs = Date.parse(resetTime);
+              if (Number.isFinite(resetMs)) {
+                const startMs = resetMs - windowMs;
+                const spend = computeWindowSpend(conversations, groupKey, startMs);
+                spentUsd = spend.spentUsd;
+                windowCalls = spend.calls;
+                if (remFrac !== null) {
+                  const usedFrac = 1 - remFrac;
+                  if (usedFrac >= 0.01 && spentUsd > 0) {
+                    estimatedTotalUsd = spentUsd / usedFrac;
+                    estimatedRemainingUsd = estimatedTotalUsd * remFrac;
+                  }
+                }
+              }
+            }
+
+            return {
+              id: b.id,
+              name: b.name,
+              window: b.window,
+              remainingFraction: remFrac,
+              resetTime,
+              spentUsd,
+              windowCalls,
+              estimatedTotalUsd,
+              estimatedRemainingUsd,
+            };
+          }),
+        };
+      }),
     };
   } catch (err) {
     return {
@@ -486,6 +578,7 @@ server.registerTool(
       `Token Monitor (${stats.range}):`,
       `Calls: ${t.calls} across ${t.conversationCount} conversations`,
       `Total: ${fmtShort(t.totalTokens)} (uncached input ${fmtShort(t.inputTokens)}, cache read ${fmtShort(t.cacheReadTokens)}, output ${fmtShort(t.outputTokens)})`,
+      `API equiv. cost: $${t.costUsd.toFixed(2)} (saved $${t.cacheSavedUsd.toFixed(2)} via cache)`,
       `Cache hit rate: ${(t.cacheHitRate * 100).toFixed(1)}% (cold prefills: ${t.coldPrefills})`,
       `Latency: avg TTFT ${ttftStr}, avg total ${totalLatencyStr}, avg speed ${speedStr} (${t.latencySamples} samples)`,
     ].join('\n');
