@@ -118,8 +118,8 @@ function attachLatencyMetrics(convId, steps) {
       m = gen.entries[idx];
     }
     if (!m) return s;
-    const tokPerSec = m.streamMs !== null && m.streamMs >= 100 && s.outputTokens > 0
-      ? s.outputTokens / (m.streamMs / 1000)
+    const tokPerSec = m.totalMs !== null && m.totalMs >= 100 && s.outputTokens > 0
+      ? s.outputTokens / (m.totalMs / 1000)
       : null;
     const resolvedModel = (s.model === 'unknown' || !s.model) && m.modelName ? m.modelName : s.model;
     return {
@@ -138,7 +138,7 @@ function attachLatencyMetrics(convId, steps) {
 function finalizeLatency(acc) {
   const avgTtftMs = acc.ttftCount > 0 ? acc.ttftSumMs / acc.ttftCount : null;
   const avgTotalMs = acc.totalCount > 0 ? acc.totalSumMs / acc.totalCount : null;
-  const avgTokPerSec = acc.streamSecSum > 0 ? acc.streamTokSum / acc.streamSecSum : null;
+  const avgTokPerSec = acc.totalSecSum > 0 ? acc.totalTokSum / acc.totalSecSum : null;
   return { avgTtftMs, avgTotalMs, avgTokPerSec, latencySamples: acc.ttftCount };
 }
 
@@ -150,15 +150,15 @@ function addLatencySample(acc, s) {
   if (typeof s.totalMs === 'number' && Number.isFinite(s.totalMs)) {
     acc.totalSumMs += s.totalMs;
     acc.totalCount += 1;
-  }
-  if (typeof s.streamMs === 'number' && s.streamMs >= 200 && s.outputTokens > 0) {
-    acc.streamTokSum += s.outputTokens;
-    acc.streamSecSum += s.streamMs / 1000;
+    if (s.totalMs >= 100 && s.outputTokens > 0) {
+      acc.totalTokSum += s.outputTokens;
+      acc.totalSecSum += s.totalMs / 1000;
+    }
   }
 }
 
 function makeLatencyAcc() {
-  return { ttftSumMs: 0, ttftCount: 0, totalSumMs: 0, totalCount: 0, streamTokSum: 0, streamSecSum: 0 };
+  return { ttftSumMs: 0, ttftCount: 0, totalSumMs: 0, totalCount: 0, totalTokSum: 0, totalSecSum: 0 };
 }
 
 function getRangeCutoff(range) {
@@ -389,42 +389,81 @@ function computeStats(range = '7d', granularity, day) {
 }
 
 function getConversationDetail(convId) {
-  const cached = transcriptCache.get(convId);
-  if (!cached) {
-    loadAllTranscripts();
+  const logPath = path.join(BRAIN_DIR, convId, '.system_generated', 'logs', 'transcript.jsonl');
+  if (fs.existsSync(logPath)) {
+    parseTranscriptFile(convId, logPath);
   }
   const entry = transcriptCache.get(convId);
   if (!entry) {
-    return { convId, title: convId.slice(0, 8), steps: [] };
+    return { convId, title: convId.slice(0, 8), steps: [], summary: null };
   }
   const stepsWithLatency = attachLatencyMetrics(convId, entry.steps);
   const titles = loadConversationTitles();
+  const cLat = makeLatencyAcc();
+  let cIn = 0;
+  let cCache = 0;
+  let cOut = 0;
+  let cCold = 0;
+  let cCost = 0;
+  let cSaved = 0;
+  let lastTs = 0;
+  const cModels = new Set();
+
+  const steps = stepsWithLatency.map((s) => {
+    const promptTotal = s.inputTokens + s.cacheReadTokens;
+    const costInfo = computeStepCost(s.model, s.inputTokens, s.cacheReadTokens, s.outputTokens);
+    const isCold = s.cacheReadTokens === 0 && s.inputTokens > 0;
+    cIn += s.inputTokens;
+    cCache += s.cacheReadTokens;
+    cOut += s.outputTokens;
+    if (isCold) cCold += 1;
+    cCost += costInfo.costUsd ?? 0;
+    cSaved += costInfo.cacheSavedUsd ?? 0;
+    if (s.ts > lastTs) lastTs = s.ts;
+    cModels.add(s.model);
+    addLatencySample(cLat, s);
+    return {
+      stepIndex: s.stepIndex,
+      createdAt: s.createdAt,
+      model: s.model,
+      inputTokens: s.inputTokens,
+      cacheReadTokens: s.cacheReadTokens,
+      outputTokens: s.outputTokens,
+      thinkingTokens: s.thinkingTokens ?? null,
+      responseTokens: s.responseTokens ?? null,
+      totalTokens: promptTotal + s.outputTokens,
+      cacheHitRate: promptTotal > 0 ? s.cacheReadTokens / promptTotal : 0,
+      isColdPrefill: isCold,
+      costUsd: costInfo.costUsd,
+      cacheSavedUsd: costInfo.cacheSavedUsd,
+      ttftMs: s.ttftMs ?? null,
+      streamMs: s.streamMs ?? null,
+      totalMs: s.totalMs ?? null,
+      tokPerSec: s.tokPerSec ?? null,
+    };
+  });
+
+  const promptTotal = cIn + cCache;
   return {
     convId,
     title: titles.get(convId) || entry.title,
-    steps: stepsWithLatency.map((s) => {
-      const promptTotal = s.inputTokens + s.cacheReadTokens;
-      const costInfo = computeStepCost(s.model, s.inputTokens, s.cacheReadTokens, s.outputTokens);
-      return {
-        stepIndex: s.stepIndex,
-        createdAt: s.createdAt,
-        model: s.model,
-        inputTokens: s.inputTokens,
-        cacheReadTokens: s.cacheReadTokens,
-        outputTokens: s.outputTokens,
-        thinkingTokens: s.thinkingTokens ?? null,
-        responseTokens: s.responseTokens ?? null,
-        totalTokens: promptTotal + s.outputTokens,
-        cacheHitRate: promptTotal > 0 ? s.cacheReadTokens / promptTotal : 0,
-        isColdPrefill: s.cacheReadTokens === 0 && s.inputTokens > 0,
-        costUsd: costInfo.costUsd,
-        cacheSavedUsd: costInfo.cacheSavedUsd,
-        ttftMs: s.ttftMs ?? null,
-        streamMs: s.streamMs ?? null,
-        totalMs: s.totalMs ?? null,
-        tokPerSec: s.tokPerSec ?? null,
-      };
-    }),
+    summary: {
+      convId,
+      title: titles.get(convId) || entry.title,
+      lastTs,
+      calls: steps.length,
+      inputTokens: cIn,
+      cacheReadTokens: cCache,
+      outputTokens: cOut,
+      totalTokens: promptTotal + cOut,
+      cacheHitRate: promptTotal > 0 ? cCache / promptTotal : 0,
+      coldPrefills: cCold,
+      costUsd: cCost,
+      cacheSavedUsd: cSaved,
+      models: Array.from(cModels),
+      ...finalizeLatency(cLat),
+    },
+    steps,
   };
 }
 

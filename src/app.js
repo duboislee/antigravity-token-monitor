@@ -46,7 +46,7 @@ const I18N = {
     kpiTtft: '平均首字延时 (TTFT)',
     kpiTtftSub: (t, n) => `均总延时 ${t} · ${n} 样本`,
     kpiSpeed: '平均输出速度',
-    kpiSpeedSub: '流式阶段加权均值',
+    kpiSpeedSub: '端到端加权均值',
     quotaUsdFull: (spent, rem, total) => `已用 ${spent} · 剩 ~${rem}（约 ${total}）`,
     quotaUsdSpentOnly: (spent) => `已用 ${spent} · 消耗≥1%后估算总额`,
     quotaEstNote: '按当前窗口已用 ÷ 已用%估算',
@@ -98,6 +98,7 @@ const I18N = {
     chipHit: '命中率',
     chipCold: '未命中',
     loadingSteps: '正在读取逐轮明细…',
+    refreshConv: '刷新该会话记录',
     noSteps: '暂无步骤明细',
     stepTip: (tk, rp) => `思考 ${tk} + 正文/工具 ${rp}`,
     colStep: '步骤',
@@ -147,7 +148,7 @@ const I18N = {
     kpiTtft: 'Avg TTFT',
     kpiTtftSub: (t, n) => `Avg total ${t} · ${n} samples`,
     kpiSpeed: 'Avg Speed',
-    kpiSpeedSub: 'Weighted streaming mean',
+    kpiSpeedSub: 'Weighted end-to-end mean',
     quotaUsdFull: (spent, rem, total) => `Used ${spent} · Left ~${rem} (est. ${total})`,
     quotaUsdSpentOnly: (spent) => `Used ${spent} · est. available at ≥1%`,
     quotaEstNote: 'Est. from local spend ÷ used %',
@@ -199,6 +200,7 @@ const I18N = {
     chipHit: 'Hit',
     chipCold: 'Cold',
     loadingSteps: 'Loading step details…',
+    refreshConv: 'Refresh this conversation',
     noSteps: 'No step details',
     stepTip: (tk, rp) => `Thinking ${tk} + Response/tools ${rp}`,
     colStep: 'Step',
@@ -491,12 +493,13 @@ function renderModels(models) {
 
 function renderConvDetail(convId) {
   const tr = L();
-  if (state.detailLoadingId === convId) {
-    return `<div class="detail-box muted">${tr.loadingSteps}</div>`;
-  }
   const detail = state.detailCache.get(convId);
+  const isRefreshing = state.detailLoadingId === convId;
+  if (!detail && isRefreshing) {
+    return `<div class="detail-box muted" style="padding:12px">${tr.loadingSteps}</div>`;
+  }
   if (!detail || !detail.steps || detail.steps.length === 0) {
-    return `<div class="detail-box muted">${tr.noSteps}</div>`;
+    return `<div class="detail-box muted" style="padding:12px">${tr.noSteps}</div>`;
   }
   const orderedSteps = [...detail.steps].sort((a, b) => {
     const ta = a.createdAt ? Date.parse(a.createdAt) : 0;
@@ -519,14 +522,14 @@ function renderConvDetail(convId) {
       <td class="num cost-text">${fmtUsd(s.costUsd, true)}</td>
       <td class="num">${fmtSec(s.ttftMs)}</td>
       <td class="num">${fmtSec(s.totalMs)}</td>
-      <td class="num strong">${fmtSpeed(s.tokPerSec)}</td>
+      <td class="num strong" title="${esc(s.ttftMs !== null && s.streamMs !== null ? `TTFT ${fmtSec(s.ttftMs)} + stream ${fmtSec(s.streamMs)}` : '')}">${fmtSpeed(s.tokPerSec)}</td>
       <td class="num">${s.isColdPrefill ? '<span class="badge cold">Cold</span>' : fmtPct(s.cacheHitRate)}</td>
     </tr>
   `;
   }).join('');
 
   return `
-    <div class="detail-box">
+    <div class="detail-box ${isRefreshing ? 'is-refreshing' : ''}">
       <div class="table-wrap detail-scroll">
         <table>
           <thead>
@@ -547,6 +550,37 @@ function renderConvDetail(convId) {
           <tbody>${rows}</tbody>
         </table>
       </div>
+    </div>
+  `;
+}
+
+function renderConvItemHtml(c) {
+  const tr = L();
+  const isExpanded = state.expandedConvId === c.convId;
+  const isRefreshing = state.detailLoadingId === c.convId;
+  return `
+    <div class="conv-item ${isExpanded ? 'expanded' : ''}" data-conv-item="${esc(c.convId)}">
+      <div class="conv-row" role="button" tabindex="0" data-conv-id="${esc(c.convId)}">
+        <div class="conv-main">
+          <div class="conv-title">${esc(c.title)}</div>
+          <div class="conv-sub">
+            <span>${esc(fmtTime(c.lastTs))}</span>
+            <span>· ${tr.callsCount(c.calls)}</span>
+            <span>· ${esc((c.models || []).join(', '))}</span>
+          </div>
+        </div>
+        <div class="conv-metrics">
+          <div class="metric-chip"><span>${tr.chipCost}</span><strong class="cost-text">${fmtUsd(c.costUsd)}</strong></div>
+          <div class="metric-chip"><span>${tr.chipTotal}</span><strong>${fmtTokens(c.totalTokens)}</strong></div>
+          <div class="metric-chip"><span>${tr.chipTtft}</span><strong>${fmtSec(c.avgTtftMs)}</strong></div>
+          <div class="metric-chip"><span>tok/s</span><strong>${fmtSpeed(c.avgTokPerSec)}</strong></div>
+          <div class="metric-chip"><span>${tr.chipHit}</span><strong class="${c.cacheHitRate >= 0.7 ? 'good-text' : c.cacheHitRate >= 0.4 ? 'warn-text' : 'bad-text'}">${fmtPct(c.cacheHitRate)}</strong></div>
+          <div class="metric-chip"><span>${tr.chipCold}</span><strong class="${c.coldPrefills > 0 ? 'bad-text' : ''}">${c.coldPrefills}</strong></div>
+          <button type="button" class="conv-refresh-btn ${isRefreshing ? 'spinning' : ''}" data-refresh-conv="${esc(c.convId)}" title="${tr.refreshConv}" ${isRefreshing ? 'disabled' : ''}>↻</button>
+          <span class="chevron">${isExpanded ? '▾' : '▸'}</span>
+        </div>
+      </div>
+      ${isExpanded ? renderConvDetail(c.convId) : ''}
     </div>
   `;
 }
@@ -572,35 +606,7 @@ function renderConversations(conversations) {
     return `<div class="empty">${tr.noMatchedConv}</div>`;
   }
 
-  const rows = list.map((c) => {
-    const isExpanded = state.expandedConvId === c.convId;
-    return `
-      <div class="conv-item ${isExpanded ? 'expanded' : ''}">
-        <button class="conv-row" data-conv-id="${esc(c.convId)}">
-          <div class="conv-main">
-            <div class="conv-title">${esc(c.title)}</div>
-            <div class="conv-sub">
-              <span>${esc(fmtTime(c.lastTs))}</span>
-              <span>· ${tr.callsCount(c.calls)}</span>
-              <span>· ${esc((c.models || []).join(', '))}</span>
-            </div>
-          </div>
-          <div class="conv-metrics">
-            <div class="metric-chip"><span>${tr.chipCost}</span><strong class="cost-text">${fmtUsd(c.costUsd)}</strong></div>
-            <div class="metric-chip"><span>${tr.chipTotal}</span><strong>${fmtTokens(c.totalTokens)}</strong></div>
-            <div class="metric-chip"><span>${tr.chipTtft}</span><strong>${fmtSec(c.avgTtftMs)}</strong></div>
-            <div class="metric-chip"><span>tok/s</span><strong>${fmtSpeed(c.avgTokPerSec)}</strong></div>
-            <div class="metric-chip"><span>${tr.chipHit}</span><strong class="${c.cacheHitRate >= 0.7 ? 'good-text' : c.cacheHitRate >= 0.4 ? 'warn-text' : 'bad-text'}">${fmtPct(c.cacheHitRate)}</strong></div>
-            <div class="metric-chip"><span>${tr.chipCold}</span><strong class="${c.coldPrefills > 0 ? 'bad-text' : ''}">${c.coldPrefills}</strong></div>
-            <span class="chevron">${isExpanded ? '▾' : '▸'}</span>
-          </div>
-        </button>
-        ${isExpanded ? renderConvDetail(c.convId) : ''}
-      </div>
-    `;
-  }).join('');
-
-  return `<div class="conv-list">${rows}</div>`;
+  return `<div class="conv-list">${list.map(renderConvItemHtml).join('')}</div>`;
 }
 
 function render() {
@@ -876,35 +882,94 @@ function bindEvents() {
     });
   }
 
-  document.querySelectorAll('[data-conv-id]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const convId = btn.dataset.convId;
-      if (state.expandedConvId === convId) {
-        state.expandedConvId = null;
-        render();
-        return;
-      }
-      state.expandedConvId = convId;
-      if (!state.detailCache.has(convId)) {
-        state.detailLoadingId = convId;
-        render();
-        try {
-          const res = await app.callServerTool({
-            name: 'get_conversation_detail',
-            arguments: { conversationId: convId },
-          });
-          if (res?.structuredContent) {
-            state.detailCache.set(convId, res.structuredContent);
-          }
-        } catch (err) {
-          state.error = L().errDetail(err?.message || err);
-        } finally {
-          state.detailLoadingId = null;
+  function patchConvItem(convId) {
+    const conv = state.stats?.conversations?.find((c) => c.convId === convId);
+    const el = document.querySelector(`[data-conv-item="${CSS.escape(convId)}"]`);
+    if (!conv || !el) {
+      render();
+      return;
+    }
+    const scroller = el.querySelector('.detail-scroll');
+    const prevTop = scroller ? scroller.scrollTop : 0;
+    const prevLeft = scroller ? scroller.scrollLeft : 0;
+    const temp = document.createElement('div');
+    temp.innerHTML = renderConvItemHtml(conv).trim();
+    const nextEl = temp.firstElementChild;
+    el.replaceWith(nextEl);
+    const nextScroller = nextEl.querySelector('.detail-scroll');
+    if (nextScroller) {
+      nextScroller.scrollTop = prevTop;
+      nextScroller.scrollLeft = prevLeft;
+    }
+    bindConvEvents(nextEl);
+  }
+
+  async function fetchConvDetail(convId) {
+    state.detailLoadingId = convId;
+    const btnEl = document.querySelector(`[data-refresh-conv="${CSS.escape(convId)}"]`);
+    if (state.detailCache.has(convId) && btnEl) {
+      btnEl.classList.add('spinning');
+      btnEl.disabled = true;
+      const box = document.querySelector(`[data-conv-item="${CSS.escape(convId)}"] .detail-box`);
+      if (box) box.classList.add('is-refreshing');
+    } else {
+      patchConvItem(convId);
+    }
+
+    try {
+      const res = await app.callServerTool({
+        name: 'get_conversation_detail',
+        arguments: { conversationId: convId },
+      });
+      if (res?.structuredContent) {
+        state.detailCache.set(convId, res.structuredContent);
+        const s = res.structuredContent.summary;
+        if (s && state.stats?.conversations) {
+          const idx = state.stats.conversations.findIndex((c) => c.convId === convId);
+          if (idx !== -1) state.stats.conversations[idx] = s;
         }
       }
-      render();
+    } catch (err) {
+      state.error = L().errDetail(err?.message || err);
+    } finally {
+      state.detailLoadingId = null;
+      if (state.error) render();
+      else patchConvItem(convId);
+    }
+  }
+
+  function bindConvEvents(scope = document) {
+    scope.querySelectorAll('[data-refresh-conv]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const convId = btn.dataset.refreshConv;
+        const wasCollapsed = state.expandedConvId !== convId;
+        state.expandedConvId = convId;
+        if (wasCollapsed) render();
+        fetchConvDetail(convId);
+      });
     });
-  });
+
+    scope.querySelectorAll('[data-conv-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const convId = btn.dataset.convId;
+        if (state.expandedConvId === convId) {
+          state.expandedConvId = null;
+          render();
+          return;
+        }
+        state.expandedConvId = convId;
+        if (!state.detailCache.has(convId)) {
+          render();
+          fetchConvDetail(convId);
+        } else {
+          render();
+        }
+      });
+    });
+  }
+
+  bindConvEvents(document);
 }
 
 async function loadStats(range, granularity = state.granularity, day = state.selectedDay) {

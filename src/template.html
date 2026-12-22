@@ -336,8 +336,32 @@
     .metric-chip { display: flex; flex-direction: column; align-items: flex-end; font-size: 10px; color: var(--fg-muted); }
     .metric-chip strong { font-size: 12px; color: var(--fg); font-variant-numeric: tabular-nums; }
     .chevron { color: var(--fg-muted); width: 12px; text-align: center; }
+    .conv-refresh-btn {
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--fg-muted);
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      line-height: 1;
+      cursor: pointer;
+      padding: 0;
+    }
+    .conv-refresh-btn:hover:not(:disabled) {
+      color: var(--fg);
+      background: var(--bg-hover);
+      border-color: var(--fg-muted);
+    }
+    .conv-refresh-btn:disabled { opacity: 0.6; cursor: default; }
+    @keyframes tm-spin { to { transform: rotate(360deg); } }
+    .conv-refresh-btn.spinning { animation: tm-spin 0.8s linear infinite; }
 
-    .detail-box { border-top: 1px solid var(--border); background: var(--bg-card); padding: 0; }
+    .detail-box { border-top: 1px solid var(--border); background: var(--bg-card); padding: 0; transition: opacity 0.16s ease; }
+    .detail-box.is-refreshing { opacity: 0.65; }
     .detail-scroll { max-height: 280px; overflow: auto; padding: 0 8px 8px; }
     .detail-scroll table { border-collapse: separate; border-spacing: 0; }
     .detail-scroll thead th {

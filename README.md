@@ -28,7 +28,7 @@ A **100% local, read-only MCP App plugin** for **Google Antigravity** that displ
 
 - **Official Model Quotas & Cost Estimate**: Reads `5h` / `weekly` remaining percentages and reset countdowns via the official read-only command `agy usage --json`, plus estimated **used / remaining / total USD** per window based on local API-equivalent spend ÷ used %.
 - **API Cost & Cache Savings**: Converts token usage to USD using official Google Gemini API & Anthropic Claude API list rates (`0.05×` cache read), showing total cost, **saved via cache**, per-model cost (hover for unit rates), per-conversation cost (with `Sort by Cost`), and per-step cost.
-- **KPI Overview**: Total tokens, API-equivalent cost & cache savings, prompt cache hit rate, cache read tokens, uncached input tokens, output tokens, cold prefills (`cache = 0`), average TTFT, average total latency, and weighted average streaming speed (`tok/s`).
+- **KPI Overview**: Total tokens, API-equivalent cost & cache savings, prompt cache hit rate, cache read tokens, uncached input tokens, output tokens, cold prefills (`cache = 0`), average TTFT, average total latency, and weighted average end-to-end speed (`tok/s`).
 - **Trend Chart**: Switch between `Today`, `7D`, `30D`, and `All`, and manually toggle **Hourly (24h per-day picker `00:00`–`23:00`)** vs. **Daily** view. Built with native inline SVG stacked bars (zero third-party charting libraries) and an instant custom hover tooltip showing exact token breakdown, API cost, cache savings, and hit rate.
 - **Model Breakdown**: Per-model call count, total tokens, cache/input/output split, API cost, average TTFT, average total latency, `tok/s`, cold prefill count, and cache hit rate bar.
 - **Conversation & Step Details**: Displays real sidebar conversation titles (from read-only `conversation_summaries.db`, falling back to `transcript.jsonl`), searchable and sortable by recency, cost, total tokens, or cold prefills. Expand any conversation to inspect **reverse-chronological** step details with a **sticky table header**, `Cold` (`cache = 0`) badges, and hover tooltips showing **thinking vs. response/tool** output token breakdown.
@@ -83,8 +83,8 @@ Antigravity automatically discovers the plugin without a restart (or refresh `to
 2. **TTFT, Total Latency & Streaming Speed** (read-only `~/.gemini/antigravity/conversations/<id>.db`, `gen_metadata` table)
    - Parsed via `node:sqlite` (`{ readOnly: true }`) from Protobuf fields (`1.11` = TTFT, `1.12` = streaming duration, `1.4.9 / 1.4.10` = thinking / response & tool tokens).
    - `Total Latency = TTFT + streaming duration`
-   - Per-step `tok/s`: `outputTokens / (streamMs / 1000)` (filters `streamMs < 100ms` short tails to avoid spikes)
-   - Aggregate `tok/s`: weighted streaming mean `sum(outputTokens) / sum(streamSec)` (filters `< 200ms` samples)
+   - Per-step `tok/s`: `outputTokens / (totalMs / 1000)` (end-to-end, filters `totalMs < 100ms` to avoid burst artifacts from buffered tool calls)
+   - Aggregate `tok/s`: weighted end-to-end mean `sum(outputTokens) / sum(totalSec)` (filters `totalMs < 100ms`)
    - > **Note**: `gen_metadata` uses an internal, undocumented Protobuf schema. If a future Antigravity update changes field numbers, the plugin gracefully falls back to `transcript.jsonl` token and cache metrics.
 3. **Conversation Titles** (read-only `~/.gemini/antigravity/conversation_summaries.db`)
    - Reads the official `title` column (falling back to `agent_name`, then the first `USER_EXPLICIT` message in `transcript.jsonl`).

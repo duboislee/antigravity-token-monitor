@@ -28,7 +28,7 @@
 
 - **官方模型额度与金额估算**：调用官方只读命令 `agy usage --json` 展示各模型组 `5 小时` / `周限额` 剩余百分比与重置倒计时，并基于当前窗口本地消耗 ÷ 已用% 估算**已用 / 剩余 / 总金额（USD）**。
 - **API 金额折算与缓存节省**：按 Google Gemini API 与 Anthropic Claude API 官方标价（缓存读取 `0.05×`）将 Token 折算为美元，覆盖总览、缓存节省、模型分布（悬停看单价）、会话金额（支持**按金额排序**）与逐轮明细。
-- **核心指标总览（KPI）**：总 Token 消耗、API 等值金额与缓存节省、缓存命中率、缓存读取（命中）、新增输入（未命中）、输出 Token、Cold Prefill（缓存=0）次数、平均 TTFT、平均总延时与流式阶段加权平均 `tok/s`。
+- **核心指标总览（KPI）**：总 Token 消耗、API 等值金额与缓存节省、缓存命中率、缓存读取（命中）、新增输入（未命中）、输出 Token、Cold Prefill（缓存=0）次数、平均 TTFT、平均总延时与端到端加权平均 `tok/s`。
 - **趋势图**：支持 `今天`、`7 天`、`30 天`、`全部` 切换，并可手动切换 **`按小时`（按天翻看任意日期的 24 小时 `00:00`–`23:00` 趋势）** 与 **`按天`** 视图；使用原生内联 SVG 堆叠柱状图（零第三方图表库依赖），鼠标悬停即时显示 Token 明细、等值金额、缓存节省与命中率。
 - **按模型分布**：展示各模型的调用次数、总 Token、缓存/输入/输出拆分、金额、均 TTFT、均总延时、`tok/s`、未命中次数与命中率进度条。
 - **会话与逐轮明细**：自动显示左侧栏**真实会话标题**（只读 `conversation_summaries.db`，兜底 `transcript.jsonl`），支持搜索以及按最近 / 金额 / Token / 未命中排序；展开会话后表格**表头吸顶固定**、数据**按时间倒序排列**，高亮标记 `Cold` 步骤，悬停输出 Token 可见**思考 / 正文与工具**拆分。
@@ -83,8 +83,8 @@ npm install --omit=dev
 2. **TTFT、总延时与输出速度**（只读 `~/.gemini/antigravity/conversations/<id>.db` 的 `gen_metadata` 表）
    - 使用 `node:sqlite`（`{ readOnly: true }`）解析 Protobuf 字段（`1.11` = TTFT，`1.12` = 流式耗时，`1.4.9 / 1.4.10` = 思考 / 正文与工具 Token）。
    - `总延时 = TTFT + 流式耗时`
-   - 单步 `tok/s`：`outputTokens / (streamMs / 1000)`（过滤 `streamMs < 100ms` 的极短尾避免尖峰）
-   - 聚合 `tok/s`：流式阶段加权均值 `∑outputTokens / ∑streamSec`（过滤 `< 200ms` 样本）
+   - 单步 `tok/s`：`outputTokens / (totalMs / 1000)`（端到端速度，避免服务端缓冲工具调用导致的流式突发尖峰）
+   - 聚合 `tok/s`：端到端加权均值 `∑outputTokens / ∑totalSec`（过滤 `totalMs < 100ms` 样本）
    - > **说明**：`gen_metadata` 为 Antigravity 内部未文档化的 Protobuf 格式；若未来版本调整字段导致某会话无法解析，会自动降级保留 `transcript.jsonl` 的 Token 与缓存统计。
 3. **会话标题**（只读 `~/.gemini/antigravity/conversation_summaries.db`）
    - 优先读取 `conversation_summaries.title`（为空时取 `agent_name`，再兜底 `transcript.jsonl` 首条 `USER_EXPLICIT` 用户消息）。
