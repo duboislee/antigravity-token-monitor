@@ -102,9 +102,17 @@ const I18N = {
     noSteps: '暂无步骤明细',
     stepTip: (tk, rp) => `思考 ${tk} + 正文/工具 ${rp}`,
     colStep: '步骤',
+    colTrigger: '来源',
     colTime: '时间',
     colTotalLat: '总延时',
     colHit: '命中率',
+    trigUser: '提示词',
+    trigTool: '工具',
+    trigSys: '系统',
+    filterAll: (n) => `全部 ${n}`,
+    filterUser: (n) => `提示词 ${n}`,
+    filterAuto: (n) => `自动 ${n}`,
+    convCallsSplit: (u, a) => `提示词 ${u} · 自动 ${a}`,
     errDetail: (e) => `读取会话明细失败: ${e}`,
     errStats: (e) => `刷新统计失败: ${e}`,
     errInit: (e) => `初始化失败: ${e}`,
@@ -204,9 +212,17 @@ const I18N = {
     noSteps: 'No step details',
     stepTip: (tk, rp) => `Thinking ${tk} + Response/tools ${rp}`,
     colStep: 'Step',
+    colTrigger: 'Source',
     colTime: 'Time',
     colTotalLat: 'Total',
     colHit: 'Hit Rate',
+    trigUser: 'Prompt',
+    trigTool: 'Tool',
+    trigSys: 'System',
+    filterAll: (n) => `All ${n}`,
+    filterUser: (n) => `Prompt ${n}`,
+    filterAuto: (n) => `Auto ${n}`,
+    convCallsSplit: (u, a) => `Prompt ${u} · Auto ${a}`,
     errDetail: (e) => `Failed to load steps: ${e}`,
     errStats: (e) => `Failed to refresh stats: ${e}`,
     errInit: (e) => `Initialization failed: ${e}`,
@@ -248,6 +264,7 @@ let state = {
   expandedConvId: null,
   detailCache: new Map(),
   detailLoadingId: null,
+  stepFilter: 'all',
 };
 
 function L() {
@@ -507,13 +524,27 @@ function renderConvDetail(convId) {
     if (tb !== ta) return tb - ta;
     return (b.stepIndex ?? 0) - (a.stepIndex ?? 0);
   });
-  const rows = orderedSteps.map((s) => {
+  const userCount = orderedSteps.filter((s) => s.trigger === 'user').length;
+  const autoCount = orderedSteps.length - userCount;
+  const visibleSteps = state.stepFilter === 'user'
+    ? orderedSteps.filter((s) => s.trigger === 'user')
+    : state.stepFilter === 'auto'
+      ? orderedSteps.filter((s) => s.trigger !== 'user')
+      : orderedSteps;
+
+  const rows = visibleSteps.map((s) => {
     const outTip = s.thinkingTokens !== null && s.responseTokens !== null
       ? tr.stepTip(fmtTokens(s.thinkingTokens), fmtTokens(s.responseTokens))
       : '';
+    const trigBadge = s.trigger === 'user'
+      ? `<span class="badge trig-user">${tr.trigUser}</span>`
+      : s.triggerReason === 'system'
+        ? `<span class="badge trig-sys">${tr.trigSys}</span>`
+        : `<span class="badge trig-tool">${tr.trigTool}</span>`;
     return `
     <tr class="${s.isColdPrefill ? 'cold-row' : ''}">
       <td class="num">#${esc(s.stepIndex)}</td>
+      <td>${trigBadge}</td>
       <td class="muted">${esc(fmtTime(s.createdAt))}</td>
       <td class="mono">${esc(s.model)}</td>
       <td class="num">${fmtTokens(s.cacheReadTokens)}</td>
@@ -530,11 +561,19 @@ function renderConvDetail(convId) {
 
   return `
     <div class="detail-box ${isRefreshing ? 'is-refreshing' : ''}">
+      <div class="detail-toolbar">
+        <div class="seg seg-sm">
+          <button type="button" class="seg-btn ${state.stepFilter === 'all' ? 'active' : ''}" data-step-filter="all" data-filter-conv="${esc(convId)}">${tr.filterAll(orderedSteps.length)}</button>
+          <button type="button" class="seg-btn ${state.stepFilter === 'user' ? 'active' : ''}" data-step-filter="user" data-filter-conv="${esc(convId)}">${tr.filterUser(userCount)}</button>
+          <button type="button" class="seg-btn ${state.stepFilter === 'auto' ? 'active' : ''}" data-step-filter="auto" data-filter-conv="${esc(convId)}">${tr.filterAuto(autoCount)}</button>
+        </div>
+      </div>
       <div class="table-wrap detail-scroll">
         <table>
           <thead>
             <tr>
               <th class="num">${tr.colStep}</th>
+              <th>${tr.colTrigger}</th>
               <th>${tr.colTime}</th>
               <th>${tr.colModel}</th>
               <th class="num">${tr.colCache}</th>
@@ -565,7 +604,7 @@ function renderConvItemHtml(c) {
           <div class="conv-title">${esc(c.title)}</div>
           <div class="conv-sub">
             <span>${esc(fmtTime(c.lastTs))}</span>
-            <span>· ${tr.callsCount(c.calls)}</span>
+            <span>· ${tr.callsCount(c.calls)}${typeof c.userCalls === 'number' ? ` (${tr.convCallsSplit(c.userCalls, c.autoCalls ?? (c.calls - c.userCalls))})` : ''}</span>
             <span>· ${esc((c.models || []).join(', '))}</span>
           </div>
         </div>
@@ -939,6 +978,14 @@ function bindEvents() {
   }
 
   function bindConvEvents(scope = document) {
+    scope.querySelectorAll('[data-step-filter]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        state.stepFilter = btn.dataset.stepFilter;
+        patchConvItem(btn.dataset.filterConv);
+      });
+    });
+
     scope.querySelectorAll('[data-refresh-conv]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();

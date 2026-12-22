@@ -37,6 +37,8 @@ function parseTranscriptFile(convId, filePath) {
   const content = fs.readFileSync(filePath, 'utf8');
   const lines = content.split('\n');
   let title = '';
+  let sawUserInput = false;
+  let lastNonSdkType = '';
   const steps = [];
 
   for (const line of lines) {
@@ -48,28 +50,42 @@ function parseTranscriptFile(convId, filePath) {
       continue;
     }
 
-    if (!title && (obj.source === 'USER_EXPLICIT' || obj.source === 'user') && obj.content) {
-      title = extractTitle(obj.content);
+    const src = obj.source;
+    const typ = obj.type;
+    if ((src === 'USER_EXPLICIT' && typ === 'USER_INPUT') || src === 'user') {
+      sawUserInput = true;
+      if (!title && obj.content) {
+        title = extractTitle(obj.content);
+      }
     }
 
-    if (obj.input_tokens === undefined && obj.cache_read_tokens === undefined && obj.output_tokens === undefined) {
-      continue;
+    if (obj.input_tokens !== undefined || obj.cache_read_tokens !== undefined || obj.output_tokens !== undefined) {
+      const inputTokens = Number(obj.input_tokens ?? 0);
+      const cacheReadTokens = Number(obj.cache_read_tokens ?? 0);
+      const outputTokens = Number(obj.output_tokens ?? 0);
+      if (inputTokens > 0 || cacheReadTokens > 0 || outputTokens > 0) {
+        const trigger = sawUserInput ? 'user' : 'auto';
+        const triggerReason = sawUserInput
+          ? 'user'
+          : (lastNonSdkType === 'GENERIC' ? 'tool' : 'system');
+        steps.push({
+          stepIndex: obj.step_index ?? steps.length,
+          createdAt: obj.created_at || '',
+          ts: obj.created_at ? Date.parse(obj.created_at) : 0,
+          model: obj.model || 'unknown',
+          inputTokens,
+          cacheReadTokens,
+          outputTokens,
+          trigger,
+          triggerReason,
+        });
+      }
+      sawUserInput = false;
     }
 
-    const inputTokens = Number(obj.input_tokens ?? 0);
-    const cacheReadTokens = Number(obj.cache_read_tokens ?? 0);
-    const outputTokens = Number(obj.output_tokens ?? 0);
-    if (inputTokens === 0 && cacheReadTokens === 0 && outputTokens === 0) continue;
-
-    steps.push({
-      stepIndex: obj.step_index ?? steps.length,
-      createdAt: obj.created_at || '',
-      ts: obj.created_at ? Date.parse(obj.created_at) : 0,
-      model: obj.model || 'unknown',
-      inputTokens,
-      cacheReadTokens,
-      outputTokens,
-    });
+    if (src !== 'SYSTEM_SDK') {
+      lastNonSdkType = typ || '';
+    }
   }
 
   const entry = {
@@ -226,6 +242,8 @@ function computeStats(range = '7d', granularity, day) {
     let cCache = 0;
     let cOut = 0;
     let cCold = 0;
+    let cUser = 0;
+    let cAuto = 0;
     let cCost = 0;
     let cSaved = 0;
     let lastTs = 0;
@@ -253,6 +271,8 @@ function computeStats(range = '7d', granularity, day) {
       if (cutoff && !s.ts) continue;
 
       cCalls += 1;
+      if (s.trigger === 'user') cUser += 1;
+      else cAuto += 1;
       cIn += s.inputTokens;
       cCache += s.cacheReadTokens;
       cOut += s.outputTokens;
@@ -323,6 +343,8 @@ function computeStats(range = '7d', granularity, day) {
         title: conv.title,
         lastTs,
         calls: cCalls,
+        userCalls: cUser,
+        autoCalls: cAuto,
         inputTokens: cIn,
         cacheReadTokens: cCache,
         outputTokens: cOut,
@@ -404,6 +426,8 @@ function getConversationDetail(convId) {
   let cCache = 0;
   let cOut = 0;
   let cCold = 0;
+  let cUser = 0;
+  let cAuto = 0;
   let cCost = 0;
   let cSaved = 0;
   let lastTs = 0;
@@ -413,6 +437,8 @@ function getConversationDetail(convId) {
     const promptTotal = s.inputTokens + s.cacheReadTokens;
     const costInfo = computeStepCost(s.model, s.inputTokens, s.cacheReadTokens, s.outputTokens);
     const isCold = s.cacheReadTokens === 0 && s.inputTokens > 0;
+    if (s.trigger === 'user') cUser += 1;
+    else cAuto += 1;
     cIn += s.inputTokens;
     cCache += s.cacheReadTokens;
     cOut += s.outputTokens;
@@ -426,6 +452,8 @@ function getConversationDetail(convId) {
       stepIndex: s.stepIndex,
       createdAt: s.createdAt,
       model: s.model,
+      trigger: s.trigger || 'auto',
+      triggerReason: s.triggerReason || 'tool',
       inputTokens: s.inputTokens,
       cacheReadTokens: s.cacheReadTokens,
       outputTokens: s.outputTokens,
@@ -452,6 +480,8 @@ function getConversationDetail(convId) {
       title: titles.get(convId) || entry.title,
       lastTs,
       calls: steps.length,
+      userCalls: cUser,
+      autoCalls: cAuto,
       inputTokens: cIn,
       cacheReadTokens: cCache,
       outputTokens: cOut,

@@ -362,6 +362,13 @@
 
     .detail-box { border-top: 1px solid var(--border); background: var(--bg-card); padding: 0; transition: opacity 0.16s ease; }
     .detail-box.is-refreshing { opacity: 0.65; }
+    .detail-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      padding: 6px 8px 2px;
+      background: var(--bg-card);
+    }
     .detail-scroll { max-height: 280px; overflow: auto; padding: 0 8px 8px; }
     .detail-scroll table { border-collapse: separate; border-spacing: 0; }
     .detail-scroll thead th {
@@ -383,6 +390,34 @@
       font-weight: 600;
       color: var(--c-bad);
       border: 1px solid color-mix(in srgb, var(--c-bad) 45%, transparent);
+    }
+    .badge.trig-user {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--c-input);
+      border: 1px solid color-mix(in srgb, var(--c-input) 45%, transparent);
+      background: color-mix(in srgb, var(--c-input) 10%, transparent);
+    }
+    .badge.trig-sys {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 500;
+      color: var(--c-output);
+      border: 1px solid color-mix(in srgb, var(--c-output) 40%, transparent);
+      background: color-mix(in srgb, var(--c-output) 10%, transparent);
+    }
+    .badge.trig-tool {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 10px;
+      color: var(--fg-muted);
+      border: 1px solid var(--border);
     }
 
     .empty { padding: 20px; text-align: center; color: var(--fg-muted); font-size: 12px; }
