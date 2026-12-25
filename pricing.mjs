@@ -5,8 +5,13 @@
 
 export const PRICING_RULES = [
   {
-    match: (m) => m.includes('gemini-4-carbon') || m.includes('gemini-carbon'),
-    label: 'Gemini 4 Carbon',
+    match: (m) =>
+      m.includes('gemini-4-carbon') ||
+      m.includes('gemini-carbon') ||
+      m.includes('gemini-4-argon') ||
+      m.includes('gemini-argon') ||
+      (m.includes('orchestrator') && !m.includes('neon')),
+    label: 'Gemini 4 Carbon / Argon',
     group: 'gemini',
     input: 4.0,
     cacheRead: 0.2,
