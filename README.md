@@ -26,6 +26,7 @@ A **100% local, read-only MCP App plugin** for **Google Antigravity** that displ
 
 ## Features
 
+- **App & `agy` CLI Unified Tracking**: Aggregates local sessions from both Antigravity App (`~/.gemini/antigravity`) and `agy` CLI / ACP (`~/.gemini/antigravity-cli`, `antigravity-acp`), with a topbar **`All Sources | App | CLI`** filter and `CLI` / `ACP` conversation badges.
 - **Official Model Quotas & Differential USD Calibration**: Reads `5h` / `weekly` remaining percentages and reset countdowns via `agy usage --json`, plus estimated **used / remaining / total USD** calibrated via `Total = ΔCost / (r₁ - r₂)` (isolated per account cycle by weekly `reset_time` to prevent multi-account/cross-device log mixing), supporting both passive idle snapshot deltas and an opt-in **`⚡ Probe Quota`** button (1s idle drift pre-check + 1 lightweight `agy -p` request).
 - **API Cost & Cache Savings**: Converts token usage to USD using official Google Gemini API & Anthropic Claude API list rates (`0.05×` cache read), showing total cost, **saved via cache**, per-model cost (hover for unit rates), per-conversation cost (with `Sort by Cost`), and per-step cost.
 - **KPI Overview**: Total tokens, API-equivalent cost & cache savings, prompt cache hit rate, cache read tokens, uncached input tokens, output tokens, cold prefills (`cache = 0`), average TTFT, average total latency, and weighted average end-to-end speed (`tok/s`).
@@ -75,18 +76,18 @@ Antigravity automatically discovers the plugin without a restart (or refresh `to
 
 ## Data Sources & Metrics
 
-1. **Tokens & Prompt Cache** (read-only `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript.jsonl`)
+1. **Tokens & Prompt Cache** (read-only `~/.gemini/{antigravity,antigravity-cli,antigravity-acp}/brain/<id>/.system_generated/logs/transcript.jsonl`)
    - In `transcript.jsonl`, `input_tokens` **excludes** `cache_read_tokens`:
      - `Total Prompt = input_tokens + cache_read_tokens`
      - `Cache Hit Rate = cache_read_tokens / (input_tokens + cache_read_tokens)`
      - `Cold Prefill`: `cache_read_tokens === 0 && input_tokens > 0`
-2. **TTFT, Total Latency & Streaming Speed** (read-only `~/.gemini/antigravity/conversations/<id>.db`, `gen_metadata` table)
+2. **TTFT, Total Latency & Streaming Speed** (read-only `~/.gemini/{antigravity,antigravity-cli,antigravity-acp}/conversations/<id>.db`, `gen_metadata` table)
    - Parsed via `node:sqlite` (`{ readOnly: true }`) from Protobuf fields (`1.11` = TTFT, `1.12` = streaming duration, `1.4.9 / 1.4.10` = thinking / response & tool tokens).
    - `Total Latency = TTFT + streaming duration`
    - Per-step `tok/s`: `outputTokens / (totalMs / 1000)` (end-to-end, filters `totalMs < 100ms` to avoid burst artifacts from buffered tool calls)
    - Aggregate `tok/s`: weighted end-to-end mean `sum(outputTokens) / sum(totalSec)` (filters `totalMs < 100ms`)
    - > **Note**: `gen_metadata` uses an internal, undocumented Protobuf schema. If a future Antigravity update changes field numbers, the plugin gracefully falls back to `transcript.jsonl` token and cache metrics.
-3. **Conversation Titles** (read-only `~/.gemini/antigravity/conversation_summaries.db`)
+3. **Conversation Titles** (read-only `~/.gemini/{antigravity,antigravity-cli,antigravity-acp}/conversation_summaries.db`)
    - Reads the official `title` column (falling back to `agent_name`, then the first `USER_EXPLICIT` message in `transcript.jsonl`).
 4. **API Pricing & Quota Estimates** (`pricing.mjs`, USD per 1M tokens)
    - `gemini-4-hydrogen` / `gemini-helium`: `$1.50` / `$0.075` / `$7.50` (input / cache read / output)

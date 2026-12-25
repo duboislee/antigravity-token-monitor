@@ -7,18 +7,13 @@ import os from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { loadConversationTitles, loadGenMetrics, pruneGenMetricsCache } from './gen-metrics.mjs';
+import { DATA_SOURCES, loadConversationTitles, loadGenMetrics, pruneGenMetricsCache } from './gen-metrics.mjs';
 import { computeStepCost, getModelPricing, getQuotaGroupKey } from './pricing.mjs';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_URI = 'ui://token-monitor/dashboard.html';
-const BRAIN_DIR = process.env.ANTIGRAVITY_BRAIN_DIR || path.join(os.homedir(), '.gemini', 'antigravity', 'brain');
-const EXTRA_BRAIN_DIRS = [
-  BRAIN_DIR,
-  path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain'),
-  path.join(os.homedir(), '.gemini', 'antigravity-acp', 'brain'),
-];
+const EXTRA_BRAIN_DIRS = DATA_SOURCES.map((d) => d.brainDir);
 const HTML_PATH = process.env.TOKEN_MONITOR_HTML || path.join(__dirname, 'ui', 'dashboard.html');
 const AGY_BIN = process.env.AGY_BIN || path.join(os.homedir(), '.local', 'bin', 'agy');
 const CALIBRATION_PATH = path.join(__dirname, '.quota-calibration.json');
@@ -34,10 +29,10 @@ function extractTitle(content) {
   return raw.length > 56 ? `${raw.slice(0, 56)}…` : raw;
 }
 
-function parseTranscriptFile(convId, filePath) {
+function parseTranscriptFile(convId, filePath, clientSource = 'app') {
   const stat = fs.statSync(filePath);
   const cached = transcriptCache.get(convId);
-  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+  if (cached && cached.filePath === filePath && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
     return cached;
   }
 
@@ -96,6 +91,8 @@ function parseTranscriptFile(convId, filePath) {
   }
 
   const entry = {
+    filePath,
+    clientSource,
     mtimeMs: stat.mtimeMs,
     size: stat.size,
     title: title || convId.slice(0, 8),
@@ -105,23 +102,41 @@ function parseTranscriptFile(convId, filePath) {
   return entry;
 }
 
+function findTranscriptLocation(convId) {
+  for (const src of DATA_SOURCES) {
+    const logPath = path.join(src.brainDir, convId, '.system_generated', 'logs', 'transcript.jsonl');
+    if (fs.existsSync(logPath)) {
+      return { logPath, clientSource: src.source };
+    }
+  }
+  return null;
+}
+
 function loadAllTranscripts() {
-  if (!fs.existsSync(BRAIN_DIR)) return [];
-  const entries = fs.readdirSync(BRAIN_DIR, { withFileTypes: true });
   const liveIds = new Set();
   const conversations = [];
-
   const titles = loadConversationTitles();
-  for (const ent of entries) {
-    if (!ent.isDirectory()) continue;
-    const convId = ent.name;
-    const logPath = path.join(BRAIN_DIR, convId, '.system_generated', 'logs', 'transcript.jsonl');
-    if (!fs.existsSync(logPath)) continue;
-    liveIds.add(convId);
-    const parsed = parseTranscriptFile(convId, logPath);
-    if (parsed.steps.length > 0) {
-      const displayTitle = titles.get(convId) || parsed.title || convId.slice(0, 8);
-      conversations.push({ convId, ...parsed, title: displayTitle });
+
+  for (const src of DATA_SOURCES) {
+    if (!fs.existsSync(src.brainDir)) continue;
+    let entries;
+    try {
+      entries = fs.readdirSync(src.brainDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const ent of entries) {
+      if (!ent.isDirectory()) continue;
+      const convId = ent.name;
+      if (liveIds.has(convId)) continue;
+      const logPath = path.join(src.brainDir, convId, '.system_generated', 'logs', 'transcript.jsonl');
+      if (!fs.existsSync(logPath)) continue;
+      liveIds.add(convId);
+      const parsed = parseTranscriptFile(convId, logPath, src.source);
+      if (parsed.steps.length > 0) {
+        const displayTitle = titles.get(convId) || parsed.title || convId.slice(0, 8);
+        conversations.push({ convId, ...parsed, title: displayTitle });
+      }
     }
   }
 
@@ -132,8 +147,8 @@ function loadAllTranscripts() {
   return conversations;
 }
 
-function attachLatencyMetrics(convId, steps) {
-  const gen = loadGenMetrics(convId);
+function attachLatencyMetrics(convId, steps, clientSource) {
+  const gen = loadGenMetrics(convId, clientSource);
   if (!gen) return steps;
   return steps.map((s, idx) => {
     let m = gen.byLastStepIndex.get(s.stepIndex - 1);
@@ -206,15 +221,29 @@ function formatHourKey(ts) {
   return `${String(d.getHours()).padStart(2, '0')}:00`;
 }
 
-function computeStats(range = '7d', granularity, day) {
+function matchesClientSource(clientSource, sourceFilter) {
+  if (!sourceFilter || sourceFilter === 'all') return true;
+  if (sourceFilter === 'cli') return clientSource === 'cli' || clientSource === 'acp';
+  return clientSource === 'app';
+}
+
+function computeStats(range = '7d', granularity, day, sourceFilter = 'all') {
   const cutoff = getRangeCutoff(range);
+  const effectiveSource = sourceFilter === 'app' || sourceFilter === 'cli' ? sourceFilter : 'all';
   const effectiveGranularity = granularity || (range === 'today' ? 'hour' : 'day');
   const hourly = effectiveGranularity === 'hour';
   const selectedDay = hourly ? (day || formatLocalDate(Date.now())) : null;
   const conversations = loadAllTranscripts();
 
+  const sourceBreakdown = {
+    app: { calls: 0, conversations: 0, totalTokens: 0, costUsd: 0 },
+    cli: { calls: 0, conversations: 0, totalTokens: 0, costUsd: 0 },
+  };
+
   const totals = {
     calls: 0,
+    cliCalls: 0,
+    cliConversations: 0,
     inputTokens: 0,
     cacheReadTokens: 0,
     outputTokens: 0,
@@ -243,7 +272,11 @@ function computeStats(range = '7d', granularity, day) {
   const convSummaries = [];
 
   for (const conv of conversations) {
-    const stepsWithLatency = attachLatencyMetrics(conv.convId, conv.steps);
+    const clientSource = conv.clientSource || 'app';
+    const isCliFamily = clientSource === 'cli' || clientSource === 'acp';
+    const bucketKey = isCliFamily ? 'cli' : 'app';
+    const includeInView = matchesClientSource(clientSource, effectiveSource);
+    const stepsWithLatency = attachLatencyMetrics(conv.convId, conv.steps, clientSource);
     let cCalls = 0;
     let cIn = 0;
     let cCache = 0;
@@ -263,7 +296,7 @@ function computeStats(range = '7d', granularity, day) {
       const stepSaved = costInfo.cacheSavedUsd ?? 0;
 
       // In hourly mode, always populate the selected day's 24-hour trend regardless of top range filter.
-      if (hourly && s.ts && formatLocalDate(s.ts) === selectedDay) {
+      if (includeInView && hourly && s.ts && formatLocalDate(s.ts) === selectedDay) {
         const key = formatHourKey(s.ts);
         const b = byBucket.get(key);
         b.calls += 1;
@@ -277,7 +310,14 @@ function computeStats(range = '7d', granularity, day) {
       if (cutoff && s.ts && s.ts < cutoff) continue;
       if (cutoff && !s.ts) continue;
 
+      const stepTotalTok = s.inputTokens + s.cacheReadTokens + s.outputTokens;
+      sourceBreakdown[bucketKey].calls += 1;
+      sourceBreakdown[bucketKey].totalTokens += stepTotalTok;
+      sourceBreakdown[bucketKey].costUsd += stepCost;
+
       cCalls += 1;
+      if (!includeInView) continue;
+
       if (s.trigger === 'user') cUser += 1;
       else cAuto += 1;
       cIn += s.inputTokens;
@@ -292,6 +332,7 @@ function computeStats(range = '7d', granularity, day) {
       addLatencySample(cLat, s);
 
       totals.calls += 1;
+      if (isCliFamily) totals.cliCalls += 1;
       totals.inputTokens += s.inputTokens;
       totals.cacheReadTokens += s.cacheReadTokens;
       totals.outputTokens += s.outputTokens;
@@ -344,25 +385,30 @@ function computeStats(range = '7d', granularity, day) {
     }
 
     if (cCalls > 0) {
-      const promptTotal = cIn + cCache;
-      convSummaries.push({
-        convId: conv.convId,
-        title: conv.title,
-        lastTs,
-        calls: cCalls,
-        userCalls: cUser,
-        autoCalls: cAuto,
-        inputTokens: cIn,
-        cacheReadTokens: cCache,
-        outputTokens: cOut,
-        totalTokens: promptTotal + cOut,
-        cacheHitRate: promptTotal > 0 ? cCache / promptTotal : 0,
-        coldPrefills: cCold,
-        costUsd: cCost,
-        cacheSavedUsd: cSaved,
-        models: Array.from(cModels),
-        ...finalizeLatency(cLat),
-      });
+      sourceBreakdown[bucketKey].conversations += 1;
+      if (includeInView) {
+        if (isCliFamily) totals.cliConversations += 1;
+        const promptTotal = cIn + cCache;
+        convSummaries.push({
+          convId: conv.convId,
+          clientSource,
+          title: conv.title,
+          lastTs,
+          calls: cCalls,
+          userCalls: cUser,
+          autoCalls: cAuto,
+          inputTokens: cIn,
+          cacheReadTokens: cCache,
+          outputTokens: cOut,
+          totalTokens: promptTotal + cOut,
+          cacheHitRate: promptTotal > 0 ? cCache / promptTotal : 0,
+          coldPrefills: cCold,
+          costUsd: cCost,
+          cacheSavedUsd: cSaved,
+          models: Array.from(cModels),
+          ...finalizeLatency(cLat),
+        });
+      }
     }
   }
 
@@ -399,6 +445,8 @@ function computeStats(range = '7d', granularity, day) {
 
   return {
     range,
+    source: effectiveSource,
+    sourceBreakdown,
     granularity: effectiveGranularity,
     selectedDay,
     generatedAt: new Date().toISOString(),
@@ -418,15 +466,16 @@ function computeStats(range = '7d', granularity, day) {
 }
 
 function getConversationDetail(convId) {
-  const logPath = path.join(BRAIN_DIR, convId, '.system_generated', 'logs', 'transcript.jsonl');
-  if (fs.existsSync(logPath)) {
-    parseTranscriptFile(convId, logPath);
+  const loc = findTranscriptLocation(convId);
+  if (loc) {
+    parseTranscriptFile(convId, loc.logPath, loc.clientSource);
   }
   const entry = transcriptCache.get(convId);
   if (!entry) {
-    return { convId, title: convId.slice(0, 8), steps: [], summary: null };
+    return { convId, clientSource: 'app', title: convId.slice(0, 8), steps: [], summary: null };
   }
-  const stepsWithLatency = attachLatencyMetrics(convId, entry.steps);
+  const clientSource = entry.clientSource || 'app';
+  const stepsWithLatency = attachLatencyMetrics(convId, entry.steps, clientSource);
   const titles = loadConversationTitles();
   const cLat = makeLatencyAcc();
   let cIn = 0;
@@ -481,9 +530,11 @@ function getConversationDetail(convId) {
   const promptTotal = cIn + cCache;
   return {
     convId,
+    clientSource,
     title: titles.get(convId) || entry.title,
     summary: {
       convId,
+      clientSource,
       title: titles.get(convId) || entry.title,
       lastTs,
       calls: steps.length,
@@ -1089,6 +1140,7 @@ server.registerTool(
     description: 'Open the local read-only Token Usage & Prompt Cache Hit Rate dashboard inside Antigravity.',
     inputSchema: {
       range: z.enum(['today', '7d', '30d', 'all']).optional(),
+      source: z.enum(['all', 'app', 'cli']).optional(),
       granularity: z.enum(['hour', 'day']).optional(),
       day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     },
@@ -1102,15 +1154,16 @@ server.registerTool(
       },
     },
   },
-  async ({ range, granularity, day }) => {
-    const stats = computeStats(range || '7d', granularity, day);
+  async ({ range, source, granularity, day }) => {
+    const stats = computeStats(range || '7d', granularity, day, source || 'all');
     const t = stats.totals;
     const speedStr = t.avgTokPerSec !== null ? `${t.avgTokPerSec.toFixed(1)} tok/s` : 'n/a';
     const ttftStr = t.avgTtftMs !== null ? `${(t.avgTtftMs / 1000).toFixed(2)}s` : 'n/a';
     const totalLatencyStr = t.avgTotalMs !== null ? `${(t.avgTotalMs / 1000).toFixed(2)}s` : 'n/a';
+    const cliNote = t.cliCalls > 0 ? ` (incl. CLI: ${t.cliCalls} calls across ${t.cliConversations} sessions)` : '';
     const summaryText = [
-      `Token Monitor (${stats.range}):`,
-      `Calls: ${t.calls} across ${t.conversationCount} conversations`,
+      `Token Monitor (${stats.range}${stats.source !== 'all' ? `, source=${stats.source}` : ''}):`,
+      `Calls: ${t.calls} across ${t.conversationCount} conversations${cliNote}`,
       `Total: ${fmtShort(t.totalTokens)} (uncached input ${fmtShort(t.inputTokens)}, cache read ${fmtShort(t.cacheReadTokens)}, output ${fmtShort(t.outputTokens)})`,
       `API equiv. cost: $${t.costUsd.toFixed(2)} (saved $${t.cacheSavedUsd.toFixed(2)} via cache)`,
       `Cache hit rate: ${(t.cacheHitRate * 100).toFixed(1)}% (cold prefills: ${t.coldPrefills})`,
@@ -1127,9 +1180,10 @@ server.registerTool(
   'get_usage_stats',
   {
     title: 'Get usage stats',
-    description: 'App-only tool to refresh token usage statistics for a selected time range and bucket granularity.',
+    description: 'App-only tool to refresh token usage statistics for a selected time range, client source, and bucket granularity.',
     inputSchema: {
       range: z.enum(['today', '7d', '30d', 'all']).default('7d'),
+      source: z.enum(['all', 'app', 'cli']).optional(),
       granularity: z.enum(['hour', 'day']).optional(),
       day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     },
@@ -1137,10 +1191,10 @@ server.registerTool(
       ui: { visibility: ['app'] },
     },
   },
-  async ({ range, granularity, day }) => {
-    const stats = computeStats(range, granularity, day);
+  async ({ range, source, granularity, day }) => {
+    const stats = computeStats(range, granularity, day, source || 'all');
     return {
-      content: [{ type: 'text', text: `Loaded ${stats.totals.calls} calls for ${range} (${stats.granularity}${stats.selectedDay ? ` ${stats.selectedDay}` : ''})` }],
+      content: [{ type: 'text', text: `Loaded ${stats.totals.calls} calls for ${range} (${stats.source}, ${stats.granularity}${stats.selectedDay ? ` ${stats.selectedDay}` : ''})` }],
       structuredContent: stats,
     };
   },
