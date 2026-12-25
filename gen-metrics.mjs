@@ -3,12 +3,48 @@ import path from 'node:path';
 import os from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 
-const CONVERSATIONS_DIR =
-  process.env.ANTIGRAVITY_CONVERSATIONS_DIR ||
-  path.join(os.homedir(), '.gemini', 'antigravity', 'conversations');
-const SUMMARIES_DB =
-  process.env.ANTIGRAVITY_SUMMARIES_DB ||
-  path.join(os.homedir(), '.gemini', 'antigravity', 'conversation_summaries.db');
+const HOME_GEMINI = path.join(os.homedir(), '.gemini');
+
+export const DATA_SOURCES = [
+  {
+    source: 'app',
+    brainDir: process.env.ANTIGRAVITY_BRAIN_DIR || path.join(HOME_GEMINI, 'antigravity', 'brain'),
+    conversationsDir:
+      process.env.ANTIGRAVITY_CONVERSATIONS_DIR ||
+      path.join(HOME_GEMINI, 'antigravity', 'conversations'),
+    summariesDb:
+      process.env.ANTIGRAVITY_SUMMARIES_DB ||
+      path.join(HOME_GEMINI, 'antigravity', 'conversation_summaries.db'),
+  },
+  ...(process.env.ANTIGRAVITY_DISABLE_CLI === '1'
+    ? []
+    : [
+        {
+          source: 'cli',
+          brainDir:
+            process.env.ANTIGRAVITY_CLI_BRAIN_DIR ||
+            path.join(HOME_GEMINI, 'antigravity-cli', 'brain'),
+          conversationsDir:
+            process.env.ANTIGRAVITY_CLI_CONVERSATIONS_DIR ||
+            path.join(HOME_GEMINI, 'antigravity-cli', 'conversations'),
+          summariesDb:
+            process.env.ANTIGRAVITY_CLI_SUMMARIES_DB ||
+            path.join(HOME_GEMINI, 'antigravity-cli', 'conversation_summaries.db'),
+        },
+        {
+          source: 'acp',
+          brainDir:
+            process.env.ANTIGRAVITY_ACP_BRAIN_DIR ||
+            path.join(HOME_GEMINI, 'antigravity-acp', 'brain'),
+          conversationsDir:
+            process.env.ANTIGRAVITY_ACP_CONVERSATIONS_DIR ||
+            path.join(HOME_GEMINI, 'antigravity-acp', 'conversations'),
+          summariesDb:
+            process.env.ANTIGRAVITY_ACP_SUMMARIES_DB ||
+            path.join(HOME_GEMINI, 'antigravity-acp', 'conversation_summaries.db'),
+        },
+      ]),
+];
 
 // Keyed by convId -> { sig, entries, byLastStepIndex }
 const dbCache = new Map();
@@ -146,11 +182,26 @@ function getFileSig(filePath) {
   return sig;
 }
 
-export function loadGenMetrics(convId) {
-  const dbPath = path.join(CONVERSATIONS_DIR, `${convId}.db`);
-  if (!fs.existsSync(dbPath)) return null;
+function resolveConversationDbPath(convId, preferredSource) {
+  if (preferredSource) {
+    const preferred = DATA_SOURCES.find((s) => s.source === preferredSource);
+    if (preferred) {
+      const p = path.join(preferred.conversationsDir, `${convId}.db`);
+      if (fs.existsSync(p)) return p;
+    }
+  }
+  for (const src of DATA_SOURCES) {
+    const p = path.join(src.conversationsDir, `${convId}.db`);
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
 
-  const sig = getFileSig(dbPath);
+export function loadGenMetrics(convId, preferredSource) {
+  const dbPath = resolveConversationDbPath(convId, preferredSource);
+  if (!dbPath) return null;
+
+  const sig = `${dbPath}#${getFileSig(dbPath)}`;
   const cached = dbCache.get(convId);
   if (cached && cached.sig === sig) return cached;
 
@@ -195,33 +246,41 @@ export function pruneGenMetricsCache(liveIds) {
 }
 
 export function loadConversationTitles() {
-  if (!fs.existsSync(SUMMARIES_DB)) return new Map();
-  const sig = getFileSig(SUMMARIES_DB);
-  if (titlesCache.sig === sig && titlesCache.map.size > 0) return titlesCache.map;
+  const existingDbs = DATA_SOURCES.map((s) => s.summariesDb).filter((p) => fs.existsSync(p));
+  if (existingDbs.length === 0) return new Map();
 
-  let db;
-  try {
-    db = new DatabaseSync(SUMMARIES_DB, { readOnly: true });
-    const rows = db.prepare('SELECT conversation_id, title, agent_name FROM conversation_summaries').all();
-    const map = new Map();
-    for (const r of rows) {
-      if (!r.conversation_id) continue;
-      const t = (r.title || '').trim();
-      const agent = (r.agent_name || '').trim();
-      if (t) map.set(r.conversation_id, t);
-      else if (agent) map.set(r.conversation_id, agent);
-    }
-    titlesCache = { sig, map };
-    return map;
-  } catch {
-    return titlesCache.map;
-  } finally {
-    if (db) {
-      try {
-        db.close();
-      } catch {
-        // ignore close errors on read-only handle
+  const combinedSig = existingDbs.map((p) => `${p}:${getFileSig(p)}`).join('||');
+  if (titlesCache.sig === combinedSig && titlesCache.map.size > 0) return titlesCache.map;
+
+  const map = new Map();
+  let hadSuccess = false;
+  for (const dbPath of existingDbs) {
+    let db;
+    try {
+      db = new DatabaseSync(dbPath, { readOnly: true });
+      const rows = db.prepare('SELECT conversation_id, title, agent_name FROM conversation_summaries').all();
+      hadSuccess = true;
+      for (const r of rows) {
+        if (!r.conversation_id || map.has(r.conversation_id)) continue;
+        const t = (r.title || '').trim();
+        const agent = (r.agent_name || '').trim();
+        if (t) map.set(r.conversation_id, t);
+        else if (agent) map.set(r.conversation_id, agent);
+      }
+    } catch {
+      // ignore individual summary DB read error
+    } finally {
+      if (db) {
+        try {
+          db.close();
+        } catch {
+          // ignore close errors on read-only handle
+        }
       }
     }
   }
+
+  if (!hadSuccess) return titlesCache.map;
+  titlesCache = { sig: combinedSig, map };
+  return map;
 }

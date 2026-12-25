@@ -26,6 +26,7 @@
 
 ## 核心功能
 
+- **桌面端与 `agy` CLI 统一统计**：同时聚合 Antigravity 桌面端（`~/.gemini/antigravity`）与本机 `agy` CLI / ACP（`~/.gemini/antigravity-cli`、`antigravity-acp`）的会话日志、标题及延时指标，支持顶栏 **`全部来源 | App | CLI`** 一键切换筛选与会话列表 `CLI` 徽章标识。
 - **官方模型额度与增量差分标定**：调用 `agy usage --json` 展示各模型组 `5 小时` / `周限额` 剩余百分比与重置倒计时，并支持按增量差分 `总额 = Δ请求成本 / (r₁ - r₂)`（按周重置时间隔离账号周期，支持空闲刷新被动差分与手动点击 **`⚡ 测算额度`** 单次轻量探测）标定**已用 / 剩余 / 总金额（USD）**。
 - **API 金额折算与缓存节省**：按 Google Gemini API 与 Anthropic Claude API 官方标价（缓存读取 `0.05×`）将 Token 折算为美元，覆盖总览、缓存节省、模型分布（悬停看单价）、会话金额（支持**按金额排序**）与逐轮明细。
 - **核心指标总览（KPI）**：总 Token 消耗、API 等值金额与缓存节省、缓存命中率、缓存读取（命中）、新增输入（未命中）、输出 Token、Cold Prefill（缓存=0）次数、平均 TTFT、平均总延时与端到端加权平均 `tok/s`。
@@ -75,18 +76,18 @@ npm install --omit=dev
 
 ## 数据来源与口径说明
 
-1. **Token 与缓存命中**（只读 `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript.jsonl`）
+1. **Token 与缓存命中**（只读 `~/.gemini/{antigravity,antigravity-cli,antigravity-acp}/brain/<id>/.system_generated/logs/transcript.jsonl`）
    - 在 `transcript.jsonl` 中，`input_tokens` **不包含** `cache_read_tokens`：
      - `总输入 = input_tokens + cache_read_tokens`
      - `缓存命中率 = cache_read_tokens / (input_tokens + cache_read_tokens)`
      - `Cold Prefill`：`cache_read_tokens === 0 && input_tokens > 0`
-2. **TTFT、总延时与输出速度**（只读 `~/.gemini/antigravity/conversations/<id>.db` 的 `gen_metadata` 表）
+2. **TTFT、总延时与输出速度**（只读 `~/.gemini/{antigravity,antigravity-cli,antigravity-acp}/conversations/<id>.db` 的 `gen_metadata` 表）
    - 使用 `node:sqlite`（`{ readOnly: true }`）解析 Protobuf 字段（`1.11` = TTFT，`1.12` = 流式耗时，`1.4.9 / 1.4.10` = 思考 / 正文与工具 Token）。
    - `总延时 = TTFT + 流式耗时`
    - 单步 `tok/s`：`outputTokens / (totalMs / 1000)`（端到端速度，避免服务端缓冲工具调用导致的流式突发尖峰）
    - 聚合 `tok/s`：端到端加权均值 `∑outputTokens / ∑totalSec`（过滤 `totalMs < 100ms` 样本）
    - > **说明**：`gen_metadata` 为 Antigravity 内部未文档化的 Protobuf 格式；若未来版本调整字段导致某会话无法解析，会自动降级保留 `transcript.jsonl` 的 Token 与缓存统计。
-3. **会话标题**（只读 `~/.gemini/antigravity/conversation_summaries.db`）
+3. **会话标题**（只读 `~/.gemini/{antigravity,antigravity-cli,antigravity-acp}/conversation_summaries.db`）
    - 优先读取 `conversation_summaries.title`（为空时取 `agent_name`，再兜底 `transcript.jsonl` 首条 `USER_EXPLICIT` 用户消息）。
 4. **官方 API 定价与额度估算**（`pricing.mjs`，美元 / 1M Tokens）
    - `gemini-4-hydrogen` / `gemini-helium`：`$1.50` / `$0.075` / `$7.50`（新增输入 / 缓存读取 / 输出）

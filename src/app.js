@@ -9,9 +9,11 @@ const app = new App({ name: 'Token Monitor', version: '1.0.0' }, {});
 const I18N = {
   zh: {
     title: 'Token & 缓存监控',
-    subtitlePrefix: '只读 transcript.jsonl + conversations/*.db',
+    subtitlePrefix: '只读 App & agy CLI 日志 (transcript.jsonl + *.db)',
     updatedAt: (t) => `更新于 ${t}`,
     waitingData: '等待数据',
+    srcAll: '全部来源',
+    srcBtnTip: (c, n, cost) => `${c} 次调用 · ${n} 个会话 · ${cost}`,
     today: '今天',
     d7: '7 天',
     d30: '30 天',
@@ -32,7 +34,7 @@ const I18N = {
     resetHM: (h, m) => `${h}时${m}分后重置`,
     resetM: (m) => `${m}分后重置`,
     kpiTotal: '总 Token 消耗',
-    kpiTotalSub: (c, n) => `${c} 次调用 · ${n} 个会话`,
+    kpiTotalSub: (c, n, cliC) => (cliC > 0 ? `${c} 次调用 · ${n} 会话 (CLI ${cliC})` : `${c} 次调用 · ${n} 个会话`),
     kpiHitRate: '缓存命中率',
     kpiColdSub: (n) => `Cold Prefill（缓存=0）：${n} 次`,
     kpiCacheRead: '缓存读取（命中）',
@@ -143,9 +145,11 @@ const I18N = {
   },
   en: {
     title: 'Token & Cache Monitor',
-    subtitlePrefix: 'Read-only transcript.jsonl + conversations/*.db',
+    subtitlePrefix: 'Read-only App & agy CLI logs (transcript.jsonl + *.db)',
     updatedAt: (t) => `Updated ${t}`,
     waitingData: 'Waiting for data',
+    srcAll: 'All Sources',
+    srcBtnTip: (c, n, cost) => `${c} calls · ${n} chats · ${cost}`,
     today: 'Today',
     d7: '7D',
     d30: '30D',
@@ -166,7 +170,7 @@ const I18N = {
     resetHM: (h, m) => `Resets in ${h}h ${m}m`,
     resetM: (m) => `Resets in ${m}m`,
     kpiTotal: 'Total Tokens',
-    kpiTotalSub: (c, n) => `${c} calls · ${n} chats`,
+    kpiTotalSub: (c, n, cliC) => (cliC > 0 ? `${c} calls · ${n} chats (CLI ${cliC})` : `${c} calls · ${n} chats`),
     kpiHitRate: 'Cache Hit Rate',
     kpiColdSub: (n) => `Cold prefills (cache=0): ${n}`,
     kpiCacheRead: 'Cache Read (Hit)',
@@ -300,6 +304,7 @@ let state = {
   lang: detectLang(),
   langManual: false,
   range: '7d',
+  source: 'all',
   granularity: null,
   selectedDay: todayStr(),
   stats: null,
@@ -737,11 +742,16 @@ function renderConvItemHtml(c) {
   const tr = L();
   const isExpanded = state.expandedConvId === c.convId;
   const isRefreshing = state.detailLoadingId === c.convId;
+  const srcBadge = c.clientSource === 'cli'
+    ? '<span class="badge src-cli">CLI</span>'
+    : c.clientSource === 'acp'
+      ? '<span class="badge src-cli">ACP</span>'
+      : '';
   return `
     <div class="conv-item ${isExpanded ? 'expanded' : ''}" data-conv-item="${esc(c.convId)}">
       <div class="conv-row" role="button" tabindex="0" data-conv-id="${esc(c.convId)}">
         <div class="conv-main">
-          <div class="conv-title">${esc(c.title)}</div>
+          <div class="conv-title">${srcBadge}${esc(c.title)}</div>
           <div class="conv-sub">
             <span>${esc(fmtTime(c.lastTs))}</span>
             <span>· ${tr.callsCount(c.calls)}${typeof c.userCalls === 'number' ? ` (${tr.convCallsSplit(c.userCalls, c.autoCalls ?? (c.calls - c.userCalls))})` : ''}</span>
@@ -771,6 +781,7 @@ function renderConversations(conversations) {
     if (!q) return true;
     return c.title.toLowerCase().includes(q)
       || c.convId.toLowerCase().includes(q)
+      || (c.clientSource || 'app').toLowerCase().includes(q)
       || (c.models || []).some((m) => m.toLowerCase().includes(q));
   });
 
@@ -795,6 +806,14 @@ function render() {
   const stats = state.stats;
   const t = stats?.totals;
 
+  const sb = stats?.sourceBreakdown;
+  const cliConvCount = sb?.cli?.conversations || 0;
+  const sourceBtns = [
+    ['all', tr.srcAll, sb ? tr.srcBtnTip(sb.app.calls + sb.cli.calls, sb.app.conversations + sb.cli.conversations, fmtUsd(sb.app.costUsd + sb.cli.costUsd)) : ''],
+    ['app', 'App', sb ? tr.srcBtnTip(sb.app.calls, sb.app.conversations, fmtUsd(sb.app.costUsd)) : ''],
+    ['cli', cliConvCount > 0 ? `CLI (${cliConvCount})` : 'CLI', sb ? tr.srcBtnTip(sb.cli.calls, sb.cli.conversations, fmtUsd(sb.cli.costUsd)) : ''],
+  ].map(([k, label, tip]) => `<button class="seg-btn ${state.source === k ? 'active' : ''}" data-source="${k}" ${tip ? `title="${esc(tip)}"` : ''}>${esc(label)}</button>`).join('');
+
   const rangeBtns = [
     ['today', tr.today],
     ['7d', tr.d7],
@@ -813,6 +832,7 @@ function render() {
           <button class="seg-btn ${state.lang === 'zh' ? 'active' : ''}" data-lang="zh">中</button>
           <button class="seg-btn ${state.lang === 'en' ? 'active' : ''}" data-lang="en">EN</button>
         </div>
+        <div class="seg seg-sm">${sourceBtns}</div>
         <div class="seg">${rangeBtns}</div>
         <button class="icon-btn" id="refreshBtn" ${state.loading ? 'disabled' : ''}>${state.loading ? tr.refreshing : tr.refresh}</button>
       </div>
@@ -826,7 +846,7 @@ function render() {
         <div class="kpi">
           <div class="kpi-label">${tr.kpiTotal}</div>
           <div class="kpi-value">${fmtTokens(t.totalTokens)}</div>
-          <div class="kpi-sub">${tr.kpiTotalSub(t.calls, t.conversationCount)}</div>
+          <div class="kpi-sub">${tr.kpiTotalSub(t.calls, t.conversationCount, state.source === 'all' ? (t.cliCalls || 0) : 0)}</div>
         </div>
         <div class="kpi cost-card">
           <div class="kpi-label">${tr.kpiCost}</div>
@@ -937,8 +957,17 @@ function bindEvents() {
     });
   });
 
+  document.querySelectorAll('[data-source]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextSource = btn.dataset.source;
+      if (nextSource === state.source) return;
+      state.source = nextSource;
+      loadStats(state.range, state.granularity, state.selectedDay, nextSource);
+    });
+  });
+
   document.querySelectorAll('[data-range]').forEach((btn) => {
-    btn.addEventListener('click', () => loadStats(btn.dataset.range, state.granularity, state.selectedDay));
+    btn.addEventListener('click', () => loadStats(btn.dataset.range, state.granularity, state.selectedDay, state.source));
   });
 
   document.querySelectorAll('[data-granularity]').forEach((btn) => {
@@ -1168,13 +1197,14 @@ function bindEvents() {
   bindConvEvents(document);
 }
 
-async function loadStats(range, granularity = state.granularity, day = state.selectedDay) {
+async function loadStats(range, granularity = state.granularity, day = state.selectedDay, source = state.source) {
   state.range = range;
+  state.source = source || 'all';
   state.loading = true;
   state.error = '';
   render();
   try {
-    const args = { range };
+    const args = { range, source: state.source };
     if (granularity) args.granularity = granularity;
     if ((granularity || (range === 'today' ? 'hour' : 'day')) === 'hour' && day) {
       args.day = day;
@@ -1249,6 +1279,7 @@ async function probeGroupQuota(groupName) {
 // Register handlers BEFORE connect so no notification is missed
 app.ontoolinput = ({ arguments: args }) => {
   if (args?.range) state.range = args.range;
+  if (args?.source) state.source = args.source;
   if (args?.granularity) state.granularity = args.granularity;
   state.loading = true;
   render();
@@ -1259,6 +1290,7 @@ app.ontoolresult = (result) => {
   if (result?.structuredContent?.totals) {
     state.stats = result.structuredContent;
     state.range = result.structuredContent.range || state.range;
+    state.source = result.structuredContent.source || state.source;
   }
   render();
   loadQuota();
