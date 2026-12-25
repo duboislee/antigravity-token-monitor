@@ -164,7 +164,73 @@
       border-radius: 8px;
       padding: 10px 12px;
     }
-    .quota-group-title { font-weight: 600; font-size: 12px; margin-bottom: 8px; }
+    .quota-group-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .quota-group-title { font-weight: 600; font-size: 12px; margin-bottom: 0; }
+    .probe-btn {
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--fg);
+      border-radius: 6px;
+      padding: 2px 8px;
+      font-size: 10.5px;
+      cursor: pointer;
+      font-family: inherit;
+      white-space: nowrap;
+    }
+    .probe-btn:hover:not(:disabled) { background: var(--bg-hover); }
+    .probe-btn:disabled { opacity: 0.55; cursor: default; }
+    .quota-uncal {
+      font-size: 10.5px;
+      color: var(--fg-muted);
+      margin-top: 8px;
+      padding-top: 6px;
+      border-top: 1px dashed var(--border);
+    }
+    .quota-notice {
+      font-size: 10.5px;
+      padding: 5px 8px;
+      border-radius: 6px;
+      margin-bottom: 8px;
+      line-height: 1.4;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+    }
+    .quota-notice.ok { color: var(--c-cache); border-color: color-mix(in srgb, var(--c-cache) 40%, var(--border)); }
+    .quota-notice.warn { color: var(--c-warn); border-color: color-mix(in srgb, var(--c-warn) 45%, var(--border)); }
+    .quota-notice.err { color: var(--c-bad); border-color: color-mix(in srgb, var(--c-bad) 45%, var(--border)); }
+    .quota-pricing {
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--fg-muted);
+    }
+    .quota-pricing > summary {
+      cursor: pointer;
+      user-select: none;
+      list-style: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .quota-pricing > summary::-webkit-details-marker { display: none; }
+    .quota-pricing > summary::before {
+      content: '▸';
+      font-size: 10px;
+      transition: transform 0.15s ease;
+    }
+    .quota-pricing[open] > summary::before { transform: rotate(90deg); }
+    .quota-pricing > summary:hover { color: var(--fg); }
+    .quota-pricing-body { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+    .quota-pricing-note { font-size: 11px; line-height: 1.5; color: var(--fg-muted); }
+    .pricing-table { font-size: 11px; }
+    .pricing-table th, .pricing-table td { padding: 4px 8px; }
     .quota-rows { display: flex; flex-direction: column; gap: 8px; }
     .quota-meta { display: flex; justify-content: space-between; font-size: 11.5px; margin-bottom: 3px; }
     .quota-label { color: var(--fg-muted); }

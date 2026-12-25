@@ -26,7 +26,7 @@ A **100% local, read-only MCP App plugin** for **Google Antigravity** that displ
 
 ## Features
 
-- **Official Model Quotas & Cost Estimate**: Reads `5h` / `weekly` remaining percentages and reset countdowns via the official read-only command `agy usage --json`, plus estimated **used / remaining / total USD** per window based on local API-equivalent spend ÷ used %.
+- **Official Model Quotas & Differential USD Calibration**: Reads `5h` / `weekly` remaining percentages and reset countdowns via `agy usage --json`, plus estimated **used / remaining / total USD** calibrated via `Total = ΔCost / (r₁ - r₂)` (isolated per account cycle by weekly `reset_time` to prevent multi-account/cross-device log mixing), supporting both passive idle snapshot deltas and an opt-in **`⚡ Probe Quota`** button (1s idle drift pre-check + 1 lightweight `agy -p` request).
 - **API Cost & Cache Savings**: Converts token usage to USD using official Google Gemini API & Anthropic Claude API list rates (`0.05×` cache read), showing total cost, **saved via cache**, per-model cost (hover for unit rates), per-conversation cost (with `Sort by Cost`), and per-step cost.
 - **KPI Overview**: Total tokens, API-equivalent cost & cache savings, prompt cache hit rate, cache read tokens, uncached input tokens, output tokens, cold prefills (`cache = 0`), average TTFT, average total latency, and weighted average end-to-end speed (`tok/s`).
 - **Trend Chart**: Switch between `Today`, `7D`, `30D`, and `All`, and manually toggle **Hourly (24h per-day picker `00:00`–`23:00`)** vs. **Daily** view. Built with native inline SVG stacked bars (zero third-party charting libraries) and an instant custom hover tooltip showing exact token breakdown, API cost, cache savings, and hit rate.
@@ -94,7 +94,7 @@ Antigravity automatically discovers the plugin without a restart (or refresh `to
    - `gemini-4-carbon`: `$4.00` / `$0.20` / `$20.00`
    - `claude-sonnet-5-5`: `$2.00` / `$0.10` / `$10.00`
    - `claude-opus-5-5`: `$4.00` / `$0.20` / `$20.00`
-   - Quota window USD totals/remaining are estimated as `localSpentUsd / usedFraction` only when `usedFraction >= 1%`.
+   - Quota window USD totals/remaining are calibrated differentially via `Total = ΔCost / (r₁ - r₂)` and persisted per account cycle (keyed by weekly `reset_time` in `.quota-calibration.json`), via passive idle snapshot deltas or an opt-in **`⚡ Probe Quota`** single `agy -p` CLI request.
 5. **Model Quotas** (optional)
    - Calls the official read-only command `agy usage --json`.
 

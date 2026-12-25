@@ -47,9 +47,33 @@ const I18N = {
     kpiTtftSub: (t, n) => `均总延时 ${t} · ${n} 样本`,
     kpiSpeed: '平均输出速度',
     kpiSpeedSub: '端到端加权均值',
-    quotaUsdFull: (spent, rem, total) => `已用 ${spent} · 剩 ~${rem}（约 ${total}）`,
-    quotaUsdSpentOnly: (spent) => `已用 ${spent} · 消耗≥1%后估算总额`,
-    quotaEstNote: '按当前窗口已用 ÷ 已用%估算',
+    quotaUsdFull: (spent, rem, total, tag) => `${tag} 已用 ~${spent} · 剩 ~${rem}（约 ${total}）`,
+    quotaEstNote: '按增量差分 Δ金额 ÷ Δ比例 标定（按周周期隔离账号）',
+    probeBtn: '⚡ 测算额度',
+    reprobeBtn: '↻ 重测',
+    probingBtn: '测算中…',
+    probeBtnTip: (m) => `使用 ${m} 发送 1 条极短请求（约消耗 $0.02~$0.05），按前后剩余比例差值反推当前账号美元额度`,
+    quotaUncalibrated: '待标定 · 点击右上角「测算额度」发 1 条轻量请求反推（或待空闲对话刷新后自动差分）',
+    tagProbe: '[探测]',
+    tagPassive: '[差分]',
+    quotaProbeTip: (model, cost, drPct, at, noisy) =>
+      `主动探测标定（${model}）：单次成本 ${cost} / 扣减 ${drPct}%，标定于 ${at}${noisy ? ' · ⚠ 测算期间检测到并发或滑窗波动，建议空闲时重测' : ''}`,
+    quotaPassiveTip: (calls, cost, drPct, at) =>
+      `空闲快照差分估算：本机 ${calls} 次调用新增 ${cost} / 扣减 ${drPct}%，更新于 ${at} · 可点右上角「测算额度」精确标定`,
+    probeDoneMsg: (model, cost, warn) => `已通过 ${model} 标定（探测消耗 ${cost}）${warn ? ` · ⚠ ${warn}` : ''}`,
+    probeErrInFlight: '已有测算请求正在进行中，请稍候重试。',
+    probeErrDrift: (d) => `检测到当前有其他对话或后台任务正在消耗/结算额度（1秒内波动 ${d}%），已取消探测以免浪费额度，请待完全空闲后再测。`,
+    probeErrLowQuota: (b) => `${b} 剩余额度不足 0.5%，已跳过探测请求。`,
+    probeWarnPostDrift: (d) => `测后 1 秒检测到 ${d}% 并发或滑窗波动`,
+    probeWarnInverted: '周限额扣减比例异常高于 5 小时（存在滑窗过期或远端并发干扰）',
+    probeWarnNoDrop: (b) => `${b} 未观测到有效正向扣减（恰逢滑窗旧额度过期回血）`,
+    probeWarnOutlier: (b, v) => `${b} 反推值异常 (${v})，已忽略`,
+    pricingSummary: '美元反推原理与参考单价（$/1M tokens）',
+    pricingFormula: '反推公式：点击「测算额度」在空闲态发送 1 条轻量请求，由 总额 = Δ请求成本 / (r₁ - r₂) 标定当前账号周期总额（按周重置时间隔离账号，不跨号串账），再按 剩余 = 总额 × r、已用 = 总额 × (1 - r) 换算；未探测前若观测到干净的空闲刷新差分也会自动估算。仅供参考。',
+    pricingColModel: '模型',
+    pricingColIn: '输入',
+    pricingColCache: '缓存读',
+    pricingColOut: '输出',
     trend24h: '24 小时趋势',
     trendDay: '按天趋势',
     callsCount: (n) => `${n} 次调用`,
@@ -157,9 +181,33 @@ const I18N = {
     kpiTtftSub: (t, n) => `Avg total ${t} · ${n} samples`,
     kpiSpeed: 'Avg Speed',
     kpiSpeedSub: 'Weighted end-to-end mean',
-    quotaUsdFull: (spent, rem, total) => `Used ${spent} · Left ~${rem} (est. ${total})`,
-    quotaUsdSpentOnly: (spent) => `Used ${spent} · est. available at ≥1%`,
-    quotaEstNote: 'Est. from local spend ÷ used %',
+    quotaUsdFull: (spent, rem, total, tag) => `${tag} Used ~${spent} · Left ~${rem} (est. ${total})`,
+    quotaEstNote: 'Calibrated via Δcost ÷ Δquota % (per-account cycle)',
+    probeBtn: '⚡ Probe Quota',
+    reprobeBtn: '↻ Re-probe',
+    probingBtn: 'Probing…',
+    probeBtnTip: (m) => `Send 1 tiny request via ${m} (~$0.02-$0.05) to calibrate total USD quota from before/after remaining_fraction delta`,
+    quotaUncalibrated: 'Uncalibrated · Click "Probe Quota" to calibrate via 1 lightweight request (or refresh after idle local turns)',
+    tagProbe: '[Probed]',
+    tagPassive: '[Delta]',
+    quotaProbeTip: (model, cost, drPct, at, noisy) =>
+      `Active probe (${model}): cost ${cost} / drop ${drPct}%, calibrated ${at}${noisy ? ' · ⚠ Concurrent or sliding-window drift detected; re-probe when idle' : ''}`,
+    quotaPassiveTip: (calls, cost, drPct, at) =>
+      `Idle snapshot delta: ${calls} local calls cost ${cost} / drop ${drPct}%, updated ${at} · Click "Probe Quota" for exact calibration`,
+    probeDoneMsg: (model, cost, warn) => `Calibrated via ${model} (probe cost ${cost})${warn ? ` · ⚠ ${warn}` : ''}`,
+    probeErrInFlight: 'A quota probe is already in progress; please wait.',
+    probeErrDrift: (d) => `Active quota drift detected (${d}% in 1s from another session); probe aborted to avoid wasting quota. Retry when idle.`,
+    probeErrLowQuota: (b) => `${b} remaining quota is below 0.5%; probe skipped.`,
+    probeWarnPostDrift: (d) => `Detected ${d}% post-probe drift within 1s`,
+    probeWarnInverted: 'Weekly drop exceeded 5h drop (sliding-window expiry or concurrent usage)',
+    probeWarnNoDrop: (b) => `No positive drop observed for ${b} (sliding-window refresh)`,
+    probeWarnOutlier: (b, v) => `Ignored outlier estimate (${v}) for ${b}`,
+    pricingSummary: 'USD differential calibration & reference rates ($/1M tokens)',
+    pricingFormula: 'Formula: "Probe Quota" sends 1 lightweight request when idle to calibrate Total = ΔCost / (r₁ - r₂) per account cycle (isolated by weekly reset_time), then computes Left = Total × r and Used = Total × (1 - r). Clean idle snapshot deltas also auto-estimate before probing. Reference only.',
+    pricingColModel: 'Model',
+    pricingColIn: 'Input',
+    pricingColCache: 'Cache Read',
+    pricingColOut: 'Output',
     trend24h: '24-Hour Trend',
     trendDay: 'Daily Trend',
     callsCount: (n) => `${n} calls`,
@@ -257,6 +305,8 @@ let state = {
   stats: null,
   quota: null,
   quotaLoading: false,
+  probingGroup: null,
+  probeNotices: {},
   loading: false,
   error: '',
   search: '',
@@ -338,6 +388,34 @@ function quotaColor(frac) {
   return '#10b981';
 }
 
+function formatProbeNotice(p, tr) {
+  if (!p) return null;
+  const bucketLabel = (item) => (item.bucketWindow === '5h' ? tr.w5h : item.bucketWindow === 'weekly' ? tr.wWeekly : (item.bucketName || ''));
+  const warnText = Array.isArray(p.warningItems) && p.warningItems.length > 0
+    ? p.warningItems.map((w) => {
+      if (w.code === 'post_drift') return tr.probeWarnPostDrift(w.driftPct);
+      if (w.code === 'weekly_inverted') return tr.probeWarnInverted;
+      if (w.code === 'no_positive_drop') return tr.probeWarnNoDrop(bucketLabel(w));
+      if (w.code === 'outlier_total') return tr.probeWarnOutlier(bucketLabel(w), w.impliedUsd);
+      return '';
+    }).filter(Boolean).join(state.lang === 'zh' ? '；' : '; ')
+    : (p.warning || '');
+
+  if (p.ok) {
+    return {
+      ok: true,
+      warning: Boolean(warnText),
+      text: tr.probeDoneMsg(p.model, fmtUsd(p.probeCostUsd, true), warnText),
+    };
+  }
+  let errText = p.error || tr.unavailable;
+  if (p.errorCode === 'probe_in_flight') errText = tr.probeErrInFlight;
+  else if (p.errorCode === 'concurrent_drift') errText = tr.probeErrDrift(p.driftPct);
+  else if (p.errorCode === 'low_quota') errText = tr.probeErrLowQuota(bucketLabel(p));
+  else if (p.errorCode === 'no_valid_delta' && warnText) errText = warnText;
+  return { ok: false, text: errText };
+}
+
 function renderQuotaSection() {
   const tr = L();
   if (state.quotaLoading && !state.quota) {
@@ -350,16 +428,31 @@ function renderQuotaSection() {
   if (!state.quota.groups || state.quota.groups.length === 0) return '';
 
   const cards = state.quota.groups.map((g) => {
-    const rows = (g.buckets || []).map((b) => {
+    const buckets = g.buckets || [];
+    const isProbing = state.probingGroup === g.name;
+    const anyProbed = buckets.some((b) => b.estimate?.source === 'probe' && !b.estimate?.noisy);
+    const anyCalibrated = buckets.some((b) => b.estimate && b.estimate.totalUsd > 0);
+    const btnLabel = isProbing ? tr.probingBtn : (anyProbed ? tr.reprobeBtn : tr.probeBtn);
+    const btnTip = tr.probeBtnTip(g.probeModel || 'agy');
+    const notice = formatProbeNotice(state.probeNotices[g.name], tr);
+
+    const rows = buckets.map((b) => {
       const frac = typeof b.remainingFraction === 'number' ? b.remainingFraction : 0;
       const pct = Math.round(frac * 100);
       const label = b.window === '5h' ? tr.w5h : b.window === 'weekly' ? tr.wWeekly : b.name;
       const color = quotaColor(frac);
-      const usdLine = typeof b.spentUsd === 'number'
-        ? (typeof b.estimatedTotalUsd === 'number' && typeof b.estimatedRemainingUsd === 'number'
-          ? tr.quotaUsdFull(fmtUsd(b.spentUsd), fmtUsd(b.estimatedRemainingUsd), fmtUsd(b.estimatedTotalUsd))
-          : tr.quotaUsdSpentOnly(fmtUsd(b.spentUsd)))
-        : '';
+      const est = b.estimate;
+      let usdHtml = '';
+      if (est && typeof est.totalUsd === 'number' && est.totalUsd > 0) {
+        const isProbe = est.source === 'probe';
+        const tag = isProbe ? tr.tagProbe : tr.tagPassive;
+        const drPct = typeof est.deltaFraction === 'number' ? (est.deltaFraction * 100).toFixed(4) : '-';
+        const tip = isProbe
+          ? tr.quotaProbeTip(est.model || g.probeModel || 'agy', fmtUsd(est.sampleCostUsd, true), drPct, fmtTime(est.calibratedAt), Boolean(est.noisy))
+          : tr.quotaPassiveTip(String(est.calls || 1), fmtUsd(est.sampleCostUsd, true), drPct, fmtTime(est.calibratedAt));
+        const usdLine = tr.quotaUsdFull(fmtUsd(est.usedUsd), fmtUsd(est.remainingUsd), fmtUsd(est.totalUsd), tag);
+        usdHtml = `<span class="quota-usd${est.noisy ? ' warn-text' : ''}" title="${esc(tip)}">${esc(usdLine)}${est.noisy ? ' ⚠' : ''}</span>`;
+      }
       return `
         <div class="quota-row">
           <div class="quota-meta">
@@ -369,18 +462,46 @@ function renderQuotaSection() {
           <div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${color}"></div></div>
           <div class="quota-reset-line">
             <span>${esc(fmtResetCountdown(b.resetTime))}</span>
-            ${usdLine ? `<span class="quota-usd">${esc(usdLine)}</span>` : ''}
+            ${usdHtml}
           </div>
         </div>
       `;
     }).join('');
+
+    const uncalibratedHtml = !anyCalibrated
+      ? `<div class="quota-uncal">${esc(tr.quotaUncalibrated)}</div>`
+      : '';
+    const noticeHtml = notice
+      ? `<div class="quota-notice ${notice.ok ? (notice.warning ? 'warn' : 'ok') : 'err'}">${esc(notice.text)}</div>`
+      : '';
+
     return `
       <div class="quota-group">
-        <div class="quota-group-title">${esc(g.name)}</div>
+        <div class="quota-group-head">
+          <div class="quota-group-title">${esc(g.name)}</div>
+          <button class="probe-btn" data-probe-group="${esc(g.name)}" title="${esc(btnTip)}" ${state.probingGroup ? 'disabled' : ''}>${esc(btnLabel)}</button>
+        </div>
+        ${noticeHtml}
         <div class="quota-rows">${rows}</div>
+        ${uncalibratedHtml}
       </div>
     `;
   }).join('');
+
+  const pricingRows = [
+    ['Gemini 4 Carbon / Argon', '$4.00', '$0.20', '$20.00'],
+    ['Gemini 4 Neon', '$3.00', '$0.15', '$15.00'],
+    ['Gemini 4 Hydrogen / Helium', '$1.50', '$0.075', '$7.50'],
+    ['Claude Opus 5.5', '$4.00', '$0.20', '$20.00'],
+    ['Claude Sonnet 5.5', '$2.00', '$0.10', '$10.00'],
+  ].map(([m, inp, cache, out]) => `
+    <tr>
+      <td>${esc(m)}</td>
+      <td class="num">${inp}</td>
+      <td class="num">${cache}</td>
+      <td class="num">${out}</td>
+    </tr>
+  `).join('');
 
   return `
     <section class="panel">
@@ -389,6 +510,25 @@ function renderQuotaSection() {
         <span class="muted">${esc(tr.quotaEstNote)} · ${esc(fmtTime(state.quota.fetchedAt))}</span>
       </div>
       <div class="quota-grid">${cards}</div>
+      <details class="quota-pricing">
+        <summary>${esc(tr.pricingSummary)}</summary>
+        <div class="quota-pricing-body">
+          <div class="quota-pricing-note">${esc(tr.pricingFormula)}</div>
+          <div class="table-wrap">
+            <table class="pricing-table">
+              <thead>
+                <tr>
+                  <th>${esc(tr.pricingColModel)}</th>
+                  <th class="num">${esc(tr.pricingColIn)}</th>
+                  <th class="num">${esc(tr.pricingColCache)}</th>
+                  <th class="num">${esc(tr.pricingColOut)}</th>
+                </tr>
+              </thead>
+              <tbody>${pricingRows}</tbody>
+            </table>
+          </div>
+        </div>
+      </details>
     </section>
   `;
 }
@@ -851,6 +991,15 @@ function bindEvents() {
     });
   }
 
+  document.querySelectorAll('[data-probe-group]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const groupName = btn.dataset.probeGroup;
+      if (groupName && !state.probingGroup) {
+        probeGroupQuota(groupName);
+      }
+    });
+  });
+
   const tooltip = document.getElementById('chartTooltip');
   const timeline = state.stats?.timeline || [];
   if (tooltip && timeline.length > 0) {
@@ -1063,6 +1212,36 @@ async function loadQuota() {
     state.quota = { ok: false, error: String(err?.message || err), groups: [] };
   } finally {
     state.quotaLoading = false;
+    render();
+  }
+}
+
+async function probeGroupQuota(groupName) {
+  state.probingGroup = groupName;
+  delete state.probeNotices[groupName];
+  render();
+  try {
+    const res = await app.callServerTool({
+      name: 'probe_quota_group',
+      arguments: { groupName },
+    });
+    const sc = res?.structuredContent;
+    if (sc?.quota) {
+      state.quota = sc.quota;
+    }
+    const p = sc?.probe;
+    if (p) {
+      state.probeNotices[groupName] = p;
+    } else {
+      state.probeNotices[groupName] = { ok: false, error: L().unavailable };
+    }
+  } catch (err) {
+    state.probeNotices[groupName] = {
+      ok: false,
+      error: String(err?.message || err),
+    };
+  } finally {
+    state.probingGroup = null;
     render();
   }
 }
