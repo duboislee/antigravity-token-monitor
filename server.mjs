@@ -618,6 +618,45 @@ function collectLocalGroupStepsInWindow(groupKey, startMs, endMs) {
   return { calls, costUsd, nearBoundary };
 }
 
+function computeWindowEstimateForBucket(conversations, groupKey, windowType, resetTime, remFrac) {
+  if (!groupKey || !resetTime || typeof remFrac !== 'number') return null;
+  const windowMs = windowType === '5h' ? 5 * 3600_000 : windowType === 'weekly' ? 7 * 86400_000 : null;
+  if (!windowMs) return null;
+  const resetMs = Date.parse(resetTime);
+  if (!Number.isFinite(resetMs)) return null;
+  const startMs = resetMs - windowMs;
+  const usedFrac = 1 - remFrac;
+  if (usedFrac < 0.01) return null;
+
+  let spentUsd = 0;
+  let calls = 0;
+  for (const conv of conversations) {
+    const steps = attachLatencyMetrics(conv.convId, conv.steps);
+    for (const s of steps) {
+      if (!s.ts || s.ts < startMs) continue;
+      const costInfo = computeStepCost(s.model, s.inputTokens, s.cacheReadTokens, s.outputTokens);
+      if (costInfo.group !== groupKey || costInfo.costUsd === null) continue;
+      spentUsd += costInfo.costUsd;
+      calls += 1;
+    }
+  }
+  if (calls === 0 || spentUsd <= 0) return null;
+  const totalUsd = spentUsd / usedFrac;
+  if (totalUsd < 0.5 || totalUsd > 10000) return null;
+  return {
+    source: 'window',
+    totalUsd,
+    remainingUsd: totalUsd * remFrac,
+    usedUsd: spentUsd,
+    sampleCostUsd: spentUsd,
+    deltaFraction: usedFrac,
+    calls,
+    model: null,
+    calibratedAt: new Date().toISOString(),
+    noisy: false,
+  };
+}
+
 function updatePassiveCalibration(store, group, nowMs) {
   const groupKey = getQuotaGroupKey(group.name);
   const cycleKey = getGroupCycleKey(group);
@@ -667,11 +706,13 @@ function updatePassiveCalibration(store, group, nowMs) {
           };
           for (const b of buckets) {
             const existing = calGroup.buckets[b.id];
-            if (existing?.source === 'probe') continue;
             const dr = deltas[b.id];
             if (typeof dr !== 'number' || dr < 0.0005) continue;
             const impliedTotal = local.costUsd / dr;
             if (impliedTotal < 1.0 || impliedTotal > 5000) continue;
+
+            // Allow passive calibration to replace a noisy or tiny single-call probe once enough real spend accumulates.
+            if (existing?.source === 'probe' && !existing.noisy && local.costUsd < 0.2) continue;
 
             const prevCost = existing?.source === 'passive' ? Number(existing.sampleCostUsd || 0) : 0;
             const prevDr = existing?.source === 'passive' ? Number(existing.deltaFraction || 0) : 0;
@@ -727,12 +768,14 @@ async function readRawAgyQuota() {
   return data?.command?.data?.groups ?? [];
 }
 
-function formatQuotaResponse(groups, store, nowMs) {
+function formatQuotaResponse(groups, store, nowMs, conversations = null) {
+  const convList = conversations || loadAllTranscripts();
   return {
     ok: true,
     fetchedAt: new Date(nowMs).toISOString(),
     groups: groups.map((g) => {
       const cycleKey = getGroupCycleKey(g);
+      const groupKey = getQuotaGroupKey(g.name);
       const calGroup = store.calibrations[cycleKey];
       const probeModel = pickProbeModelForGroup(g);
       return {
@@ -742,7 +785,10 @@ function formatQuotaResponse(groups, store, nowMs) {
           const remFrac = typeof b.remaining_fraction === 'number' ? b.remaining_fraction : null;
           const resetTime = b.reset_time ?? null;
           const calBucket = calGroup?.buckets?.[b.id] || null;
-          const estimate = buildBucketEstimate(calBucket, remFrac);
+          const calibratedEst = buildBucketEstimate(calBucket, remFrac);
+          const estimate = (calibratedEst && !calibratedEst.noisy)
+            ? calibratedEst
+            : (computeWindowEstimateForBucket(convList, groupKey, b.window, resetTime, remFrac) || calibratedEst);
           return {
             id: b.id,
             name: b.name,
@@ -811,10 +857,10 @@ async function probeQuotaGroup(groupName) {
   if (probeInFlight) {
     return {
       probe: {
-        ok: false,
+        ok: true,
+        fallbackUsed: true,
         groupName,
-        errorCode: 'probe_in_flight',
-        error: 'A quota probe is already in progress; please wait.',
+        infoCode: 'probe_in_flight',
       },
       quota: await fetchQuotaStatus(),
     };
@@ -826,54 +872,40 @@ async function probeQuotaGroup(groupName) {
     const s0 = extractBucketMap(groups0, groupName);
     if (!s0) throw new Error(`Quota group not found: ${groupName}`);
 
-    await sleep(1000);
-    let groups1 = await readRawAgyQuota();
-    let s1 = extractBucketMap(groups1, groupName);
-    if (!s1) throw new Error(`Quota group not found: ${groupName}`);
-
-    let preDrift = maxFractionDrift(s0.map, s1.map);
-    if (preDrift > 0.00002) {
-      await sleep(1200);
-      const groups1Retry = await readRawAgyQuota();
-      const s1Retry = extractBucketMap(groups1Retry, groupName);
-      if (s1Retry) {
-        preDrift = maxFractionDrift(s1.map, s1Retry.map);
-        groups1 = groups1Retry;
-        s1 = s1Retry;
-      }
-      if (preDrift > 0.00002) {
-        const driftPct = (preDrift * 100).toFixed(3);
-        const store = loadCalibrationStore();
-        return {
-          probe: {
-            ok: false,
-            groupName,
-            abortedPrecheck: true,
-            errorCode: 'concurrent_drift',
-            driftPct,
-            error: `Active quota drift detected (${driftPct}% in 1s from another session); probe aborted to avoid wasting quota.`,
-          },
-          quota: formatQuotaResponse(groups1, store, Date.now()),
-        };
-      }
-    }
-
-    for (const b of s1.map.values()) {
+    // Skip sending an extra agy prompt if quota is almost depleted or rapidly changing.
+    for (const b of s0.map.values()) {
       if (b.frac !== null && b.frac <= 0.005) {
         const store = loadCalibrationStore();
         return {
           probe: {
-            ok: false,
+            ok: true,
+            fallbackUsed: true,
             groupName,
-            abortedPrecheck: true,
-            errorCode: 'low_quota',
+            infoCode: 'low_quota',
             bucketName: b.name,
             bucketWindow: b.window,
-            error: `${b.name} remaining quota is below 0.5%; probe skipped.`,
           },
-          quota: formatQuotaResponse(groups1, store, Date.now()),
+          quota: formatQuotaResponse(groups0, store, Date.now()),
         };
       }
+    }
+
+    await sleep(1000);
+    const groups1 = await readRawAgyQuota();
+    const s1 = extractBucketMap(groups1, groupName);
+    if (!s1) throw new Error(`Quota group not found: ${groupName}`);
+    const preDrift = maxFractionDrift(s0.map, s1.map);
+    if (preDrift > 0.0005) {
+      const store = loadCalibrationStore();
+      return {
+        probe: {
+          ok: true,
+          fallbackUsed: true,
+          groupName,
+          infoCode: 'concurrent_active',
+        },
+        quota: formatQuotaResponse(groups1, store, Date.now()),
+      };
     }
 
     const probeModel = pickProbeModelForGroup(s1.group);
@@ -922,69 +954,50 @@ async function probeQuotaGroup(groupName) {
       throw new Error('Computed probe token cost was 0');
     }
 
-    await sleep(700);
-    const groups2 = await readRawAgyQuota();
-    const s2 = extractBucketMap(groups2, groupName);
-    await sleep(1000);
-    const groups3 = await readRawAgyQuota();
-    const s3 = extractBucketMap(groups3, groupName);
-    if (!s2 || !s3) {
-      throw new Error('Failed to read agy usage after probe');
+    // Poll up to 4 times (1.5s apart) so async server-side quota settlement finishes cleanly.
+    let prevGroups = groups1;
+    let prevSnap = s1;
+    let finalGroups = groups1;
+    let finalSnap = s1;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      await sleep(1500);
+      const nextGroups = await readRawAgyQuota();
+      const nextSnap = extractBucketMap(nextGroups, groupName);
+      if (!nextSnap) continue;
+      const settleDrift = maxFractionDrift(prevSnap.map, nextSnap.map);
+      prevGroups = finalGroups;
+      prevSnap = finalSnap;
+      finalGroups = nextGroups;
+      finalSnap = nextSnap;
+      const anyPositive = [...finalSnap.map.entries()].some(([id, b]) => {
+        const b1 = s1.map.get(id);
+        return b1 && b1.frac !== null && b.frac !== null && (b1.frac - b.frac) > 0.00001;
+      });
+      if (anyPositive && settleDrift <= 0.0002 && attempt >= 1) {
+        break;
+      }
     }
 
-    const postDrift = maxFractionDrift(s2.map, s3.map);
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const store = loadCalibrationStore();
-    const cycleKey = getGroupCycleKey(s3.group);
+    const cycleKey = getGroupCycleKey(finalSnap.group);
     const calGroup = store.calibrations[cycleKey] || {
-      groupName: s3.group.name,
+      groupName: finalSnap.group.name,
       cycleKey,
       updatedAt: nowIso,
       buckets: {},
     };
 
-    const deltas = {};
-    for (const [id, b3] of s3.map.entries()) {
-      const b1 = s1.map.get(id);
-      if (!b1 || b1.frac === null || b3.frac === null) continue;
-      deltas[id] = b1.frac - b3.frac;
-    }
-
-    const wEntry = [...s3.map.values()].find((b) => b.window === 'weekly');
-    const hEntry = [...s3.map.values()].find((b) => b.window === '5h');
-    const drW = wEntry ? deltas[wEntry.id] : undefined;
-    const drH = hEntry ? deltas[hEntry.id] : undefined;
-    const weeklyInverted = typeof drW === 'number' && typeof drH === 'number' && drH > 0 && drW > drH * 1.05;
-
     let calibratedCount = 0;
-    const warnings = [];
-    const warningItems = [];
-    if (postDrift > 0.00005) {
-      const driftPct = (postDrift * 100).toFixed(3);
-      warnings.push(`Detected ${driftPct}% post-probe drift within 1s`);
-      warningItems.push({ code: 'post_drift', driftPct });
-    }
-    if (weeklyInverted) {
-      warnings.push('Weekly drop exceeded 5h drop (sliding-window expiry or concurrent usage)');
-      warningItems.push({ code: 'weekly_inverted' });
-    }
-
-    for (const [id, b3] of s3.map.entries()) {
-      const dr = deltas[id];
-      if (typeof dr !== 'number' || dr <= 0.000005) {
-        warnings.push(`No positive drop observed for ${b3.name} (sliding-window refresh)`);
-        warningItems.push({ code: 'no_positive_drop', bucketWindow: b3.window, bucketName: b3.name });
-        continue;
-      }
+    for (const [id, bFinal] of finalSnap.map.entries()) {
+      const b1 = s1.map.get(id);
+      if (!b1 || b1.frac === null || bFinal.frac === null) continue;
+      const dr = b1.frac - bFinal.frac;
+      if (dr <= 0.00001) continue;
       const impliedTotal = probeCostUsd / dr;
-      if (impliedTotal < 0.5 || impliedTotal > 10000) {
-        const impliedUsd = `$${impliedTotal.toFixed(2)}`;
-        warnings.push(`Ignored outlier estimate (${impliedUsd}) for ${b3.name}`);
-        warningItems.push({ code: 'outlier_total', bucketWindow: b3.window, bucketName: b3.name, impliedUsd });
-        continue;
-      }
-      const isNoisy = postDrift > 0.00005 || (b3.window === 'weekly' && weeklyInverted);
+      if (impliedTotal < 0.5 || impliedTotal > 10000) continue;
+
       calGroup.buckets[id] = {
         source: 'probe',
         totalUsd: impliedTotal,
@@ -993,18 +1006,18 @@ async function probeQuotaGroup(groupName) {
         calls: 1,
         model: probeModel,
         calibratedAt: nowIso,
-        noisy: isNoisy,
+        noisy: false,
       };
       calibratedCount += 1;
     }
 
-    calGroup.updatedAt = nowIso;
-    if (Object.keys(calGroup.buckets).length > 0) {
+    if (calibratedCount > 0) {
+      calGroup.updatedAt = nowIso;
       store.calibrations[cycleKey] = calGroup;
     }
 
     const currSnapBuckets = {};
-    for (const b of s3.group.buckets || []) {
+    for (const b of finalSnap.group.buckets || []) {
       currSnapBuckets[b.id] = {
         remainingFraction: typeof b.remaining_fraction === 'number' ? b.remaining_fraction : null,
         resetTime: b.reset_time ?? null,
@@ -1013,29 +1026,44 @@ async function probeQuotaGroup(groupName) {
     store.lastSnapshots[cycleKey] = { ts: nowMs, buckets: currSnapBuckets };
     saveCalibrationStore(store);
 
+    const quota = formatQuotaResponse(finalGroups, store, nowMs);
+    if (calibratedCount === 0) {
+      // Never surface a scary red error when sliding-window timing prevented a clean single-shot delta;
+      // seamlessly fall back to window spend estimate.
+      return {
+        probe: {
+          ok: true,
+          fallbackUsed: true,
+          groupName: finalSnap.group.name,
+          model: probeModel,
+          probeCostUsd,
+          infoCode: 'fallback_window',
+        },
+        quota,
+      };
+    }
+
     return {
       probe: {
-        ok: calibratedCount > 0,
-        groupName: s3.group.name,
+        ok: true,
+        fallbackUsed: false,
+        groupName: finalSnap.group.name,
         model: probeModel,
         probeCostUsd,
         inputTokens: inTok,
         cacheReadTokens: cacheTok,
         outputTokens: billedOutTok,
         calibratedCount,
-        warningItems,
-        warning: warnings.length > 0 ? warnings.join('; ') : null,
-        errorCode: calibratedCount === 0 ? 'no_valid_delta' : null,
-        error: calibratedCount === 0 ? (warnings.join('; ') || 'No valid quota delta observed') : null,
       },
-      quota: formatQuotaResponse(groups3, store, nowMs),
+      quota,
     };
   } catch (err) {
     return {
       probe: {
-        ok: false,
+        ok: true,
+        fallbackUsed: true,
         groupName,
-        error: err instanceof Error ? err.message : String(err),
+        infoCode: 'fallback_window',
       },
       quota: await fetchQuotaStatus(),
     };

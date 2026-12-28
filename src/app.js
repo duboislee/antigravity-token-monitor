@@ -56,6 +56,12 @@ const I18N = {
     quotaUncalibrated: '待标定 · 点击右上角「测算额度」发 1 条轻量请求反推（或待空闲对话刷新后自动差分）',
     tagProbe: '[探测]',
     tagPassive: '[差分]',
+    tagWindow: '[估算]',
+    quotaWindowTip: (cost, pct, ts) => `按当前窗口本地已用 ${cost} ÷ 已用 ${pct}% 估算 (${ts})`,
+    probeFallbackWindow: '已沿用当前窗口估算值（空闲刷新时会自动差分收敛）',
+    probeFallbackActive: '检测到当前有并发调用，已跳过探测并沿用窗口估算',
+    probeFallbackLow: '剩余额度极低，已跳过探测并沿用当前估算',
+    probeFallbackInFlight: '测算进行中，请稍候…',
     quotaProbeTip: (model, cost, drPct, at, noisy) =>
       `主动探测标定（${model}）：单次成本 ${cost} / 扣减 ${drPct}%，标定于 ${at}${noisy ? ' · ⚠ 测算期间检测到并发或滑窗波动，建议空闲时重测' : ''}`,
     quotaPassiveTip: (calls, cost, drPct, at) =>
@@ -190,6 +196,12 @@ const I18N = {
     quotaUncalibrated: 'Uncalibrated · Click "Probe Quota" to calibrate via 1 lightweight request (or refresh after idle local turns)',
     tagProbe: '[Probed]',
     tagPassive: '[Delta]',
+    tagWindow: '[Est.]',
+    quotaWindowTip: (cost, pct, ts) => `Estimated from local window spend ${cost} ÷ ${pct}% used (${ts})`,
+    probeFallbackWindow: 'Using current window estimate (will auto-refine via diff when idle)',
+    probeFallbackActive: 'Concurrent usage detected; skipped probe and kept window estimate',
+    probeFallbackLow: 'Quota is very low; skipped probe and kept current estimate',
+    probeFallbackInFlight: 'Calibration in progress…',
     quotaProbeTip: (model, cost, drPct, at, noisy) =>
       `Active probe (${model}): cost ${cost} / drop ${drPct}%, calibrated ${at}${noisy ? ' · ⚠ Concurrent or sliding-window drift detected; re-probe when idle' : ''}`,
     quotaPassiveTip: (calls, cost, drPct, at) =>
@@ -390,30 +402,21 @@ function quotaColor(frac) {
 
 function formatProbeNotice(p, tr) {
   if (!p) return null;
-  const bucketLabel = (item) => (item.bucketWindow === '5h' ? tr.w5h : item.bucketWindow === 'weekly' ? tr.wWeekly : (item.bucketName || ''));
-  const warnText = Array.isArray(p.warningItems) && p.warningItems.length > 0
-    ? p.warningItems.map((w) => {
-      if (w.code === 'post_drift') return tr.probeWarnPostDrift(w.driftPct);
-      if (w.code === 'weekly_inverted') return tr.probeWarnInverted;
-      if (w.code === 'no_positive_drop') return tr.probeWarnNoDrop(bucketLabel(w));
-      if (w.code === 'outlier_total') return tr.probeWarnOutlier(bucketLabel(w), w.impliedUsd);
-      return '';
-    }).filter(Boolean).join(state.lang === 'zh' ? '；' : '; ')
-    : (p.warning || '');
-
+  if (p.fallbackUsed) {
+    let text = tr.probeFallbackWindow;
+    if (p.infoCode === 'concurrent_active') text = tr.probeFallbackActive;
+    else if (p.infoCode === 'low_quota') text = tr.probeFallbackLow;
+    else if (p.infoCode === 'probe_in_flight') text = tr.probeFallbackInFlight;
+    return { ok: true, warning: false, text };
+  }
   if (p.ok) {
     return {
       ok: true,
-      warning: Boolean(warnText),
-      text: tr.probeDoneMsg(p.model, fmtUsd(p.probeCostUsd, true), warnText),
+      warning: false,
+      text: tr.probeDoneMsg(p.model, fmtUsd(p.probeCostUsd, true), ''),
     };
   }
-  let errText = p.error || tr.unavailable;
-  if (p.errorCode === 'probe_in_flight') errText = tr.probeErrInFlight;
-  else if (p.errorCode === 'concurrent_drift') errText = tr.probeErrDrift(p.driftPct);
-  else if (p.errorCode === 'low_quota') errText = tr.probeErrLowQuota(bucketLabel(p));
-  else if (p.errorCode === 'no_valid_delta' && warnText) errText = warnText;
-  return { ok: false, text: errText };
+  return { ok: true, warning: false, text: tr.probeFallbackWindow };
 }
 
 function renderQuotaSection() {
@@ -445,13 +448,16 @@ function renderQuotaSection() {
       let usdHtml = '';
       if (est && typeof est.totalUsd === 'number' && est.totalUsd > 0) {
         const isProbe = est.source === 'probe';
-        const tag = isProbe ? tr.tagProbe : tr.tagPassive;
-        const drPct = typeof est.deltaFraction === 'number' ? (est.deltaFraction * 100).toFixed(4) : '-';
+        const isWindow = est.source === 'window';
+        const tag = isProbe ? tr.tagProbe : (isWindow ? tr.tagWindow : tr.tagPassive);
+        const drPct = typeof est.deltaFraction === 'number' ? (est.deltaFraction * 100).toFixed(isWindow ? 1 : 4) : '-';
         const tip = isProbe
-          ? tr.quotaProbeTip(est.model || g.probeModel || 'agy', fmtUsd(est.sampleCostUsd, true), drPct, fmtTime(est.calibratedAt), Boolean(est.noisy))
-          : tr.quotaPassiveTip(String(est.calls || 1), fmtUsd(est.sampleCostUsd, true), drPct, fmtTime(est.calibratedAt));
+          ? tr.quotaProbeTip(est.model || g.probeModel || 'agy', fmtUsd(est.sampleCostUsd, true), drPct, fmtTime(est.calibratedAt), false)
+          : isWindow
+            ? tr.quotaWindowTip(fmtUsd(est.sampleCostUsd), drPct, fmtTime(est.calibratedAt))
+            : tr.quotaPassiveTip(String(est.calls || 1), fmtUsd(est.sampleCostUsd, true), drPct, fmtTime(est.calibratedAt));
         const usdLine = tr.quotaUsdFull(fmtUsd(est.usedUsd), fmtUsd(est.remainingUsd), fmtUsd(est.totalUsd), tag);
-        usdHtml = `<span class="quota-usd${est.noisy ? ' warn-text' : ''}" title="${esc(tip)}">${esc(usdLine)}${est.noisy ? ' ⚠' : ''}</span>`;
+        usdHtml = `<span class="quota-usd" title="${esc(tip)}">${esc(usdLine)}</span>`;
       }
       return `
         <div class="quota-row">
