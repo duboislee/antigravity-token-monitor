@@ -695,7 +695,10 @@ function updatePassiveCalibration(store, group, nowMs) {
         const hBucket = buckets.find((b) => b.window === '5h');
         const drW = wBucket ? deltas[wBucket.id] : undefined;
         const drH = hBucket ? deltas[hBucket.id] : undefined;
-        const crossValid = (drW === undefined || drH === undefined) ? true : (drH >= drW * 0.95);
+        // Weekly quota pool must be larger than 5h pool; when both exist, 5h drop should meaningfully exceed weekly drop.
+        const crossValid = (drW === undefined || drH === undefined)
+          ? true
+          : (drW <= 0 || drH > drW * 1.15);
 
         if (crossValid) {
           const calGroup = store.calibrations[cycleKey] || {
@@ -785,10 +788,16 @@ function formatQuotaResponse(groups, store, nowMs, conversations = null) {
           const remFrac = typeof b.remaining_fraction === 'number' ? b.remaining_fraction : null;
           const resetTime = b.reset_time ?? null;
           const calBucket = calGroup?.buckets?.[b.id] || null;
+          const windowEst = computeWindowEstimateForBucket(convList, groupKey, b.window, resetTime, remFrac);
           const calibratedEst = buildBucketEstimate(calBucket, remFrac);
-          const estimate = (calibratedEst && !calibratedEst.noisy)
-            ? calibratedEst
-            : (computeWindowEstimateForBucket(convList, groupKey, b.window, resetTime, remFrac) || calibratedEst);
+          // Guardrail: a calibrated total can never be lower than what was already spent locally in this window.
+          const calIsSane = calibratedEst
+            && !calibratedEst.noisy
+            && (!windowEst || calibratedEst.totalUsd >= windowEst.usedUsd * 0.98);
+          // Prefer full-window spend estimation when we have meaningful local usage (much lower variance than tiny deltas).
+          const estimate = (windowEst && windowEst.usedUsd >= 1.0)
+            ? windowEst
+            : (calIsSane ? calibratedEst : windowEst);
           return {
             id: b.id,
             name: b.name,
