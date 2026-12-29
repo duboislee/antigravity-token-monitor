@@ -83,6 +83,8 @@ function parseGenMetadataBlob(buf) {
   let lastStepIndex = null;
   let modelLabel = '';
   let modelName = '';
+  let contextUsedTokens = null;
+  let contextLimitTokens = null;
 
   for (const f of parseFields(buf, f1.start, f1.end)) {
     if (f.fn === 4 && f.wt === 2) {
@@ -93,6 +95,16 @@ function parseGenMetadataBlob(buf) {
         else if (u.fn === 5) cacheReadTokens = u.val;
         else if (u.fn === 9) thinkingTokens = u.val;
         else if (u.fn === 10) responseTokens = u.val;
+      }
+    } else if (f.fn === 9 && f.wt === 2) {
+      for (const sub of parseFields(buf, f.start, f.end)) {
+        if (sub.fn === 10 && sub.wt === 2) {
+          for (const ctx of parseFields(buf, sub.start, sub.end)) {
+            if (ctx.wt !== 0) continue;
+            if (ctx.fn === 1) contextUsedTokens = ctx.val;
+            else if (ctx.fn === 4) contextLimitTokens = ctx.val;
+          }
+        }
       }
     } else if (f.fn === 11 && f.wt === 2) {
       ttftMs = readDurationMs(buf, f.start, f.end);
@@ -129,6 +141,8 @@ function parseGenMetadataBlob(buf) {
     lastStepIndex,
     modelName,
     modelLabel,
+    contextUsedTokens,
+    contextLimitTokens,
   };
 }
 

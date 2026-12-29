@@ -135,10 +135,18 @@ function loadAllTranscripts() {
 function attachLatencyMetrics(convId, steps) {
   const gen = loadGenMetrics(convId);
   if (!gen) return steps;
+  const byTokSig = new Map();
+  for (const e of gen.entries) {
+    const key = `${e.inputTokens}:${e.cacheReadTokens}:${e.outputTokens}`;
+    if (!byTokSig.has(key)) byTokSig.set(key, e);
+  }
   return steps.map((s, idx) => {
     let m = gen.byLastStepIndex.get(s.stepIndex - 1);
     if (!m && gen.entries[idx] && gen.entries[idx].outputTokens === s.outputTokens) {
       m = gen.entries[idx];
+    }
+    if (!m) {
+      m = byTokSig.get(`${s.inputTokens}:${s.cacheReadTokens}:${s.outputTokens}`);
     }
     if (!m) return s;
     const tokPerSec = m.totalMs !== null && m.totalMs >= 100 && s.outputTokens > 0
@@ -153,6 +161,8 @@ function attachLatencyMetrics(convId, steps) {
       totalMs: m.totalMs,
       thinkingTokens: m.thinkingTokens,
       responseTokens: m.responseTokens,
+      contextUsedTokens: m.contextUsedTokens ?? null,
+      contextLimitTokens: m.contextLimitTokens ?? null,
       tokPerSec,
     };
   });
@@ -501,6 +511,172 @@ function getConversationDetail(convId) {
       ...finalizeLatency(cLat),
     },
     steps,
+  };
+}
+
+function getLiveStatus(selectedModel) {
+  const filterModel = selectedModel && selectedModel !== '__all__' ? selectedModel : null;
+  const newestList = [];
+
+  if (fs.existsSync(BRAIN_DIR)) {
+    const entries = fs.readdirSync(BRAIN_DIR, { withFileTypes: true });
+    for (const ent of entries) {
+      if (!ent.isDirectory()) continue;
+      const logPath = path.join(BRAIN_DIR, ent.name, '.system_generated', 'logs', 'transcript.jsonl');
+      try {
+        const s = fs.statSync(logPath);
+        newestList.push({ convId: ent.name, mtimeMs: s.mtimeMs });
+      } catch {
+        continue;
+      }
+    }
+    newestList.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  }
+
+  if (newestList.length === 0) {
+    return { ok: false, active: null, models: [] };
+  }
+
+  // Aggregate across today's active conversations purely by model (no conversation dimension).
+  const now = new Date();
+  const todayStartMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const activeSlice = newestList.filter((item) => item.mtimeMs >= todayStartMs).slice(0, 30);
+  const scanList = activeSlice.length > 0 ? activeSlice : newestList.slice(0, 12);
+
+  const byModel = new Map();
+  const matchedSteps = [];
+  const latAcc = makeLatencyAcc();
+  let tIn = 0;
+  let tCache = 0;
+  let tOut = 0;
+  let tCold = 0;
+  let tUser = 0;
+  let tAuto = 0;
+  let tCost = 0;
+  let tSaved = 0;
+  let latestCtx = { usedTokens: null, limitTokens: null, ts: 0, model: '' };
+
+  for (const item of scanList) {
+    const detail = getConversationDetail(item.convId);
+    if (!detail.steps || detail.steps.length === 0) continue;
+    const entry = transcriptCache.get(item.convId);
+    const rawSteps = entry ? attachLatencyMetrics(item.convId, entry.steps) : [];
+
+    for (let i = rawSteps.length - 1; i >= 0; i -= 1) {
+      const rs = rawSteps[i];
+      if (!rs.contextLimitTokens) continue;
+      if (filterModel && rs.model !== filterModel) continue;
+      if (rs.ts >= latestCtx.ts) {
+        latestCtx = {
+          usedTokens: rs.contextUsedTokens,
+          limitTokens: rs.contextLimitTokens,
+          ts: rs.ts,
+          model: rs.model,
+        };
+        break;
+      }
+    }
+
+    for (const s of detail.steps) {
+      const ts = s.createdAt ? Date.parse(s.createdAt) : 0;
+      if (activeSlice.length > 0 && ts && ts < todayStartMs) continue;
+
+      const m = byModel.get(s.model) || {
+        model: s.model,
+        calls: 0,
+        inputTokens: 0,
+        cacheReadTokens: 0,
+        outputTokens: 0,
+        costUsd: 0,
+        _lat: makeLatencyAcc(),
+      };
+      m.calls += 1;
+      m.inputTokens += s.inputTokens;
+      m.cacheReadTokens += s.cacheReadTokens;
+      m.outputTokens += s.outputTokens;
+      m.costUsd += s.costUsd ?? 0;
+      addLatencySample(m._lat, s);
+      byModel.set(s.model, m);
+
+      if (filterModel && s.model !== filterModel) continue;
+
+      if (s.trigger === 'user') tUser += 1;
+      else tAuto += 1;
+      tIn += s.inputTokens;
+      tCache += s.cacheReadTokens;
+      tOut += s.outputTokens;
+      if (s.isColdPrefill) tCold += 1;
+      tCost += s.costUsd ?? 0;
+      tSaved += s.cacheSavedUsd ?? 0;
+      addLatencySample(latAcc, s);
+      matchedSteps.push({ ...s, ts });
+    }
+  }
+
+  const models = Array.from(byModel.values())
+    .map(({ _lat, ...m }) => {
+      const p = m.inputTokens + m.cacheReadTokens;
+      return {
+        model: m.model,
+        calls: m.calls,
+        costUsd: m.costUsd,
+        cacheHitRate: p > 0 ? m.cacheReadTokens / p : 0,
+        ...finalizeLatency(_lat),
+      };
+    })
+    .sort((a, b) => b.calls - a.calls);
+
+  if (matchedSteps.length === 0) {
+    return { ok: true, selectedModel: filterModel || '__all__', updatedAt: new Date().toISOString(), active: null, models };
+  }
+
+  matchedSteps.sort((a, b) => (a.ts - b.ts) || (a.stepIndex - b.stepIndex));
+  const latestStep = matchedSteps[matchedSteps.length - 1];
+  const promptTotal = tIn + tCache;
+
+  const recent = matchedSteps.slice(-20).map((s) => ({
+    stepIndex: s.stepIndex,
+    model: s.model,
+    tokPerSec: s.tokPerSec,
+    ttftMs: s.ttftMs,
+    totalMs: s.totalMs,
+    outputTokens: s.outputTokens,
+    cacheHitRate: s.cacheHitRate,
+    isColdPrefill: s.isColdPrefill,
+    trigger: s.trigger,
+  }));
+
+  return {
+    ok: true,
+    selectedModel: filterModel || '__all__',
+    updatedAt: new Date().toISOString(),
+    models,
+    active: {
+      latestStep,
+      summary: {
+        calls: matchedSteps.length,
+        userCalls: tUser,
+        autoCalls: tAuto,
+        inputTokens: tIn,
+        cacheReadTokens: tCache,
+        outputTokens: tOut,
+        totalTokens: promptTotal + tOut,
+        cacheHitRate: promptTotal > 0 ? tCache / promptTotal : 0,
+        coldPrefills: tCold,
+        costUsd: tCost,
+        cacheSavedUsd: tSaved,
+        ...finalizeLatency(latAcc),
+      },
+      context: {
+        usedTokens: latestCtx.usedTokens,
+        limitTokens: latestCtx.limitTokens,
+        usedFraction: latestCtx.limitTokens && latestCtx.usedTokens !== null
+          ? Math.min(1, latestCtx.usedTokens / latestCtx.limitTokens)
+          : null,
+        model: latestCtx.model || latestStep.model,
+      },
+      recent,
+    },
   };
 }
 
@@ -1200,6 +1376,27 @@ server.registerTool(
     return {
       content: [{ type: 'text', text: `Loaded ${detail.steps.length} steps for ${conversationId}` }],
       structuredContent: detail,
+    };
+  },
+);
+
+server.registerTool(
+  'get_live_status',
+  {
+    title: 'Get live model status',
+    description: 'App-only lightweight tool returning live tok/s, context usage, and recent steps aggregated purely by model.',
+    inputSchema: {
+      model: z.string().optional(),
+    },
+    _meta: {
+      ui: { visibility: ['app'] },
+    },
+  },
+  async ({ model }) => {
+    const live = getLiveStatus(model);
+    return {
+      content: [{ type: 'text', text: live.active ? `Live (${live.selectedModel}): ${live.active.summary.calls} calls` : 'No active calls' }],
+      structuredContent: live,
     };
   },
 );

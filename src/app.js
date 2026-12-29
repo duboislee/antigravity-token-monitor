@@ -12,6 +12,23 @@ const I18N = {
     subtitlePrefix: '只读 transcript.jsonl + conversations/*.db',
     updatedAt: (t) => `更新于 ${t}`,
     waitingData: '等待数据',
+    viewOverview: '总览',
+    viewLive: '实时',
+    liveAutoFollow: '全部模型',
+    liveAllTitle: '全部模型',
+    liveModelsTitle: '今日模型实时速览（点击筛选）',
+    liveRunning: '实时刷新 2s',
+    livePaused: '已暂停',
+    livePauseBtn: '暂停',
+    liveResumeBtn: '继续',
+    liveLatestSpeed: '最新输出速度',
+    liveAvgSpeed: (s) => `会话均值 ${s} tok/s`,
+    liveLatencySub: (ttft, total) => `TTFT ${ttft} · 总 ${total}`,
+    liveContext: '上下文窗口',
+    liveContextUnknown: '等待上下文信息',
+    liveRecentTrend: '最近 20 步速度 (tok/s)',
+    liveLatestOutput: '最新输出',
+    liveNoActive: '暂无活跃会话',
     today: '今天',
     d7: '7 天',
     d30: '30 天',
@@ -152,6 +169,23 @@ const I18N = {
     subtitlePrefix: 'Read-only transcript.jsonl + conversations/*.db',
     updatedAt: (t) => `Updated ${t}`,
     waitingData: 'Waiting for data',
+    viewOverview: 'Overview',
+    viewLive: 'Live',
+    liveAutoFollow: 'All Models',
+    liveAllTitle: 'All Models',
+    liveModelsTitle: 'Today by Model (click to filter)',
+    liveRunning: 'Live 2s',
+    livePaused: 'Paused',
+    livePauseBtn: 'Pause',
+    liveResumeBtn: 'Resume',
+    liveLatestSpeed: 'Latest Output Speed',
+    liveAvgSpeed: (s) => `Session avg ${s} tok/s`,
+    liveLatencySub: (ttft, total) => `TTFT ${ttft} · Total ${total}`,
+    liveContext: 'Context Window',
+    liveContextUnknown: 'Waiting for context info',
+    liveRecentTrend: 'Last 20 Steps Speed (tok/s)',
+    liveLatestOutput: 'Latest Output',
+    liveNoActive: 'No active conversation',
     today: 'Today',
     d7: '7D',
     d30: '30D',
@@ -327,6 +361,13 @@ let state = {
   detailCache: new Map(),
   detailLoadingId: null,
   stepFilter: 'all',
+  viewMode: 'overview',
+  liveData: null,
+  liveModel: '',
+  liveAuto: true,
+  liveTimer: null,
+  liveLoading: false,
+  liveSelectOpen: false,
 };
 
 function L() {
@@ -794,6 +835,403 @@ function renderConversations(conversations) {
   return `<div class="conv-list">${list.map(renderConvItemHtml).join('')}</div>`;
 }
 
+function stopLiveTimer() {
+  if (state.liveTimer) {
+    clearInterval(state.liveTimer);
+    state.liveTimer = null;
+  }
+}
+
+function startLiveTimer() {
+  stopLiveTimer();
+  if (state.viewMode !== 'live' || !state.liveAuto) return;
+  state.liveTimer = setInterval(() => {
+    if (document.hidden || state.viewMode !== 'live' || !state.liveAuto || state.liveLoading) return;
+    fetchLiveStatus(true);
+  }, 2000);
+}
+
+async function fetchLiveStatus(silent = false) {
+  const reqModel = state.liveModel;
+  state.liveLoading = true;
+  try {
+    const args = reqModel ? { model: reqModel } : {};
+    const res = await app.callServerTool({
+      name: 'get_live_status',
+      arguments: args,
+    });
+    if (res?.structuredContent && state.liveModel === reqModel) {
+      state.liveData = res.structuredContent;
+    }
+  } catch (err) {
+    if (!silent) state.error = L().errStats(err?.message || err);
+  } finally {
+    state.liveLoading = false;
+    if (state.viewMode === 'live') {
+      const statsEl = document.getElementById('liveStatsBody');
+      const countEl = document.getElementById('liveCallCount');
+      const menuEl = document.getElementById('liveModelMenu');
+      if (statsEl && silent) {
+        statsEl.innerHTML = renderLiveStatsBody();
+        bindLiveStatsEvents(statsEl);
+        if (countEl) {
+          countEl.textContent = L().callsCount(state.liveData?.active?.summary?.calls || 0);
+        }
+        // Only refresh menu items while the dropdown is closed so it never closes or jumps under the user's cursor.
+        if (menuEl && !state.liveSelectOpen) {
+          menuEl.innerHTML = renderLiveModelOptions();
+          bindLiveMenuOptions(menuEl);
+        }
+      } else {
+        render();
+      }
+    }
+  }
+}
+
+function renderContextRing(fraction) {
+  const r = 34;
+  const c = 2 * Math.PI * r;
+  const pct = typeof fraction === 'number' ? Math.max(0, Math.min(1, fraction)) : 0;
+  const offset = c * (1 - pct);
+  const stroke = pct >= 0.9 ? '#ef4444' : pct >= 0.75 ? '#f59e0b' : 'var(--c-cache)';
+  return `
+    <svg class="ctx-ring" viewBox="0 0 84 84">
+      <circle cx="42" cy="42" r="${r}" fill="none" stroke="var(--bg-hover)" stroke-width="7" />
+      <circle cx="42" cy="42" r="${r}" fill="none" stroke="${stroke}" stroke-width="7"
+        stroke-linecap="round" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}"
+        transform="rotate(-90 42 42)" />
+      <text x="42" y="46" text-anchor="middle" class="ctx-ring-text">${typeof fraction === 'number' ? `${(pct * 100).toFixed(1)}%` : '-'}</text>
+    </svg>
+  `;
+}
+
+function niceAxisMax(rawMax) {
+  if (!Number.isFinite(rawMax) || rawMax <= 10) return 20;
+  const exp = Math.pow(10, Math.floor(Math.log10(rawMax)));
+  const frac = rawMax / exp;
+  let nice;
+  if (frac <= 1) nice = 1;
+  else if (frac <= 1.2) nice = 1.2;
+  else if (frac <= 1.5) nice = 1.5;
+  else if (frac <= 2) nice = 2;
+  else if (frac <= 3) nice = 3;
+  else if (frac <= 4) nice = 4;
+  else if (frac <= 5) nice = 5;
+  else if (frac <= 6) nice = 6;
+  else if (frac <= 8) nice = 8;
+  else nice = 10;
+  return nice * exp;
+}
+
+function renderLiveMiniBars(recent) {
+  if (!recent || recent.length === 0) return '';
+  const rawMax = Math.max(...recent.map((r) => r.tokPerSec || 0), 10);
+  const yMax = niceAxisMax(rawMax);
+  const barW = 18;
+  const gap = 6;
+  const padLeft = 36;
+  const padRight = 10;
+  const padTop = 8;
+  const plotH = 74;
+  const baseY = padTop + plotH;
+  const labelH = 6;
+  const innerW = Math.max(240, recent.length * (barW + gap));
+  const width = padLeft + innerW + padRight;
+  const stepX = innerW / recent.length;
+
+  const ticks = [0, yMax / 2, yMax];
+  const grid = ticks.map((val) => {
+    const y = baseY - (val / yMax) * plotH;
+    const label = Number.isInteger(val) ? String(val) : val.toFixed(0);
+    const dash = val === 0 ? '' : 'stroke-dasharray="3 3" opacity="0.65"';
+    return `
+      <g>
+        <line x1="${padLeft}" y1="${y.toFixed(1)}" x2="${width - padRight}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-width="1" ${dash} />
+        <text x="${padLeft - 6}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" class="axis-label">${label}</text>
+      </g>
+    `;
+  }).join('');
+
+  const bars = recent.map((s, i) => {
+    const val = s.tokPerSec || 0;
+    const bh = val > 0 ? Math.max(2, (val / yMax) * plotH) : 1;
+    const cx = padLeft + i * stepX + stepX / 2;
+    const x = cx - barW / 2;
+    const y = baseY - bh;
+    const color = s.isColdPrefill ? '#ef4444' : (i === recent.length - 1 ? 'var(--c-cache)' : 'var(--c-input)');
+    return `
+      <g class="bar-col" data-live-tip-idx="${i}">
+        <rect class="bar-hover-bg" x="${(padLeft + i * stepX).toFixed(1)}" y="${padTop}" width="${stepX.toFixed(1)}" height="${plotH}" rx="3" />
+        <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW}" height="${bh.toFixed(1)}" rx="3" fill="${color}" />
+      </g>
+    `;
+  }).join('');
+
+  return `
+    <div class="live-chart-wrap">
+      <svg viewBox="0 0 ${width} ${baseY + labelH}" preserveAspectRatio="xMidYMid meet" class="live-mini-svg">
+        ${grid}
+        ${bars}
+      </svg>
+    </div>
+  `;
+}
+
+function renderLiveModelOptions() {
+  const tr = L();
+  const models = state.liveData?.models || [];
+  const totalCalls = models.reduce((sum, m) => sum + (m.calls || 0), 0);
+  const allItem = `
+    <button type="button" class="live-dd-item ${!state.liveModel ? 'active' : ''}" data-dd-model="">
+      <span>${tr.liveAutoFollow}</span>
+      <span class="muted">${totalCalls}</span>
+    </button>`;
+  const items = models.map((m) => `
+    <button type="button" class="live-dd-item ${state.liveModel === m.model ? 'active' : ''}" data-dd-model="${esc(m.model)}">
+      <span class="mono">${esc(m.model)}</span>
+      <span class="muted">${m.calls}</span>
+    </button>`).join('');
+  return allItem + items;
+}
+
+function renderLiveStatsBody() {
+  const tr = L();
+  const data = state.liveData;
+  if (!data) {
+    return `<section class="panel"><div class="empty">${tr.loadingLogs}</div></section>`;
+  }
+  const active = data.active;
+  const models = data.models || [];
+  if (!active || !active.latestStep) {
+    return `<section class="panel"><div class="empty">${tr.liveNoActive}</div></section>`;
+  }
+
+  const ls = active.latestStep;
+  const sum = active.summary;
+  const ctx = active.context;
+  const recent = active.recent || [];
+  const speedSample = ls.tokPerSec !== null && ls.tokPerSec !== undefined
+    ? ls
+    : [...recent].reverse().find((r) => typeof r.tokPerSec === 'number') || ls;
+  const speedColor = (speedSample.tokPerSec || 0) >= 120 ? 'var(--c-cache)' : (speedSample.tokPerSec || 0) >= 60 ? '#f59e0b' : 'var(--fg)';
+
+  const modelRows = models.map((m) => `
+    <tr class="live-model-row ${state.liveModel === m.model ? 'active' : ''}" data-pick-model="${esc(m.model)}">
+      <td class="mono">${esc(m.model)}</td>
+      <td class="num">${m.calls}</td>
+      <td class="num strong">${fmtSpeed(m.avgTokPerSec)}</td>
+      <td class="num">${fmtPct(m.cacheHitRate)}</td>
+      <td class="num cost-text">${fmtUsd(m.costUsd)}</td>
+    </tr>
+  `).join('');
+
+  return `
+    <section class="live-hero-grid">
+      <div class="panel live-hero-card">
+        <div class="kpi-label">${tr.liveLatestSpeed}</div>
+        <div class="live-speed-num" style="color:${speedColor}">${fmtSpeed(speedSample.tokPerSec)} <span>tok/s</span></div>
+        <div class="kpi-sub">${tr.liveAvgSpeed(fmtSpeed(sum?.avgTokPerSec))}</div>
+        <div class="kpi-sub">${tr.liveLatencySub(fmtSec(speedSample.ttftMs), fmtSec(speedSample.totalMs))} · ${esc(speedSample.model)}</div>
+      </div>
+      <div class="panel live-hero-card live-ctx-card">
+        ${renderContextRing(ctx?.usedFraction)}
+        <div class="live-ctx-meta">
+          <div class="kpi-label">${tr.liveContext}</div>
+          <div class="kpi-value" style="font-size:16px">${ctx?.usedTokens != null ? fmtTokens(ctx.usedTokens) : '-'}</div>
+          <div class="kpi-sub">${ctx?.limitTokens ? `/ ${fmtTokens(ctx.limitTokens)}` : tr.liveContextUnknown}</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="kpi-grid live-kpis">
+      <div class="kpi highlight">
+        <div class="kpi-label">${tr.kpiHitRate}</div>
+        <div class="kpi-value" style="color:${(sum?.cacheHitRate || 0) >= 0.7 ? 'var(--c-cache)' : '#f59e0b'}">${fmtPct(sum?.cacheHitRate)}</div>
+        <div class="kpi-sub">Step: ${fmtPct(ls.cacheHitRate)}</div>
+      </div>
+      <div class="kpi cost-card">
+        <div class="kpi-label">${tr.kpiCost}</div>
+        <div class="kpi-value cost-text">${fmtUsd(sum?.costUsd)}</div>
+        <div class="kpi-sub">${tr.kpiCostSaved(fmtUsd(sum?.cacheSavedUsd))}</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">${tr.colCalls}</div>
+        <div class="kpi-value">${sum?.calls || 0}</div>
+        <div class="kpi-sub">${tr.convCallsSplit(sum?.userCalls || 0, sum?.autoCalls || 0)}</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">${tr.liveLatestOutput}</div>
+        <div class="kpi-value" style="color:var(--c-output)">${fmtTokens(ls.outputTokens)}</div>
+        <div class="kpi-sub">${ls.thinkingTokens != null && ls.responseTokens != null ? tr.stepTip(fmtTokens(ls.thinkingTokens), fmtTokens(ls.responseTokens)) : tr.kpiOutputSub}</div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="section-head">
+        <span>${tr.liveRecentTrend}</span>
+        <span class="muted">${state.liveAuto ? tr.liveRunning : tr.livePaused} · ${esc(fmtTime(data.updatedAt))}</span>
+      </div>
+      ${renderLiveMiniBars(active.recent)}
+    </section>
+
+    <section class="panel">
+      <div class="section-head">
+        <span>${tr.liveModelsTitle}</span>
+        <span class="muted">${tr.modelsCount(models.length)}</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>${tr.colModel}</th>
+              <th class="num">${tr.colCalls}</th>
+              <th class="num">tok/s</th>
+              <th class="num">${tr.colHit}</th>
+              <th class="num">${tr.colCost}</th>
+            </tr>
+          </thead>
+          <tbody>${modelRows}</tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
+function renderLiveBody() {
+  const tr = L();
+  const sum = state.liveData?.active?.summary;
+  const displayTitle = state.liveModel || tr.liveAllTitle;
+  return `
+    <section class="panel live-head-panel" id="liveHeader">
+      <div class="live-head-row">
+        <div class="live-title-wrap">
+          <span class="live-dot ${state.liveAuto ? 'on' : ''}"></span>
+          <span class="live-conv-title mono">${esc(displayTitle)}</span>
+          <span class="muted" id="liveCallCount">${tr.callsCount(sum?.calls || 0)}</span>
+        </div>
+        <div class="controls">
+          <div class="live-dd" id="liveModelDd">
+            <button type="button" class="live-dd-trigger" id="liveModelTrigger">
+              <span class="mono">${esc(displayTitle)}</span>
+              <span class="caret">▾</span>
+            </button>
+            <div class="live-dd-menu" id="liveModelMenu" ${state.liveSelectOpen ? '' : 'hidden'}>
+              ${renderLiveModelOptions()}
+            </div>
+          </div>
+          <button type="button" class="icon-btn" id="liveToggleAuto">${state.liveAuto ? tr.livePauseBtn : tr.liveResumeBtn}</button>
+        </div>
+      </div>
+    </section>
+    <div id="liveStatsBody">${renderLiveStatsBody()}</div>
+  `;
+}
+
+function positionTooltipAt(tooltip, e) {
+  const pad = 12;
+  const rect = tooltip.getBoundingClientRect();
+  let left = e.clientX + 14;
+  let top = e.clientY - rect.height / 2;
+  if (left + rect.width + pad > window.innerWidth) {
+    left = e.clientX - rect.width - 14;
+  }
+  if (top < pad) top = pad;
+  if (top + rect.height + pad > window.innerHeight) {
+    top = window.innerHeight - rect.height - pad;
+  }
+  tooltip.style.left = `${Math.max(pad, left)}px`;
+  tooltip.style.top = `${Math.max(pad, top)}px`;
+}
+
+function bindLiveMenuOptions(menuEl) {
+  menuEl.querySelectorAll('[data-dd-model]').forEach((item) => {
+    item.addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.liveSelectOpen = false;
+      state.liveModel = item.dataset.ddModel || '';
+      fetchLiveStatus(false);
+    });
+  });
+}
+
+function bindLiveStatsEvents(scope) {
+  const tr = L();
+  scope.querySelectorAll('[data-pick-model]').forEach((row) => {
+    row.addEventListener('click', () => {
+      const m = row.dataset.pickModel;
+      state.liveModel = state.liveModel === m ? '' : m;
+      state.liveSelectOpen = false;
+      fetchLiveStatus(false);
+    });
+  });
+
+  const tooltip = document.getElementById('chartTooltip');
+  const recent = state.liveData?.active?.recent || [];
+  if (tooltip && recent.length > 0) {
+    scope.querySelectorAll('[data-live-tip-idx]').forEach((col) => {
+      const idx = Number(col.dataset.liveTipIdx);
+      const s = recent[idx];
+      if (!s) return;
+      const show = (e) => {
+        const trig = s.trigger === 'user' ? tr.trigUser : tr.trigTool;
+        tooltip.innerHTML = `
+          <div class="tt-head">
+            <span class="tt-label">#${esc(s.stepIndex)}</span>
+            <span class="tt-calls">${esc(trig)}</span>
+          </div>
+          <div class="tt-row"><span>${tr.colModel}</span><strong class="mono">${esc(s.model)}</strong></div>
+          <div class="tt-row"><span>tok/s</span><strong>${fmtSpeed(s.tokPerSec)}</strong></div>
+          <div class="tt-row"><span>TTFT</span><strong>${fmtSec(s.ttftMs)}</strong></div>
+          <div class="tt-row"><span>${tr.colTotalLat}</span><strong>${fmtSec(s.totalMs)}</strong></div>
+          <div class="tt-row"><span>${tr.colOutput}</span><strong>${fmtTokens(s.outputTokens)}</strong></div>
+          <div class="tt-row tt-sep"><span>${tr.ttHitRate}</span><strong class="${s.isColdPrefill ? 'bad-text' : s.cacheHitRate >= 0.7 ? 'good-text' : 'warn-text'}">${s.isColdPrefill ? 'Cold (0%)' : fmtPct(s.cacheHitRate)}</strong></div>
+        `;
+        tooltip.hidden = false;
+        positionTooltipAt(tooltip, e);
+      };
+      col.addEventListener('mouseenter', show);
+      col.addEventListener('mousemove', (e) => positionTooltipAt(tooltip, e));
+      col.addEventListener('mouseleave', () => {
+        tooltip.hidden = true;
+      });
+    });
+  }
+}
+
+function bindLiveEvents(scope = document) {
+  const trigger = scope.querySelector('#liveModelTrigger');
+  const menu = scope.querySelector('#liveModelMenu');
+  if (trigger && menu) {
+    trigger.addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.liveSelectOpen = !state.liveSelectOpen;
+      menu.hidden = !state.liveSelectOpen;
+    });
+    bindLiveMenuOptions(menu);
+  }
+  const toggleBtn = scope.querySelector('#liveToggleAuto');
+  if (toggleBtn) {
+    toggleBtn.addEventListener('click', () => {
+      state.liveAuto = !state.liveAuto;
+      if (state.liveAuto) startLiveTimer();
+      else stopLiveTimer();
+      render();
+    });
+  }
+  const statsEl = scope.querySelector('#liveStatsBody');
+  if (statsEl) bindLiveStatsEvents(statsEl);
+}
+
+// Close custom model dropdown when clicking anywhere outside
+document.addEventListener('click', (e) => {
+  if (!state.liveSelectOpen) return;
+  if (e.target.closest?.('#liveModelDd')) return;
+  state.liveSelectOpen = false;
+  const menu = document.getElementById('liveModelMenu');
+  if (menu) menu.hidden = true;
+});
+
 function render() {
   const tr = L();
   document.documentElement.lang = state.lang === 'zh' ? 'zh-CN' : 'en';
@@ -816,15 +1254,20 @@ function render() {
       </div>
       <div class="controls">
         <div class="seg seg-sm">
+          <button class="seg-btn ${state.viewMode === 'overview' ? 'active' : ''}" data-view-mode="overview">${tr.viewOverview}</button>
+          <button class="seg-btn ${state.viewMode === 'live' ? 'active' : ''}" data-view-mode="live">${tr.viewLive}</button>
+        </div>
+        <div class="seg seg-sm">
           <button class="seg-btn ${state.lang === 'zh' ? 'active' : ''}" data-lang="zh">中</button>
           <button class="seg-btn ${state.lang === 'en' ? 'active' : ''}" data-lang="en">EN</button>
         </div>
-        <div class="seg">${rangeBtns}</div>
-        <button class="icon-btn" id="refreshBtn" ${state.loading ? 'disabled' : ''}>${state.loading ? tr.refreshing : tr.refresh}</button>
+        ${state.viewMode === 'overview' ? `<div class="seg">${rangeBtns}</div>` : ''}
+        <button class="icon-btn" id="refreshBtn" ${state.loading || state.liveLoading ? 'disabled' : ''}>${state.loading ? tr.refreshing : tr.refresh}</button>
       </div>
     </header>
 
     ${state.error ? `<div class="error-banner">${esc(state.error)}</div>` : ''}
+    ${state.viewMode === 'live' ? `<div id="liveContainer">${renderLiveBody()}</div>` : `
     ${renderQuotaSection()}
 
     ${!t ? `<section class="panel"><div class="empty">${state.loading ? tr.loadingLogs : tr.noStats}</div></section>` : `
@@ -926,6 +1369,7 @@ function render() {
         ${renderConversations(stats.conversations)}
       </section>
     `}
+    `}
     <div id="chartTooltip" class="chart-tooltip" hidden></div>
   `;
 
@@ -934,6 +1378,28 @@ function render() {
 
 function bindEvents() {
   const tr = L();
+
+  document.querySelectorAll('[data-view-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.viewMode;
+      if (state.viewMode === next) return;
+      state.viewMode = next;
+      state.error = '';
+      if (next === 'live') {
+        render();
+        fetchLiveStatus(false);
+        startLiveTimer();
+      } else {
+        stopLiveTimer();
+        render();
+      }
+    });
+  });
+
+  if (state.viewMode === 'live') {
+    const liveContainer = document.getElementById('liveContainer');
+    if (liveContainer) bindLiveEvents(liveContainer);
+  }
 
   document.querySelectorAll('[data-lang]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -991,6 +1457,10 @@ function bindEvents() {
   const refreshBtn = document.getElementById('refreshBtn');
   if (refreshBtn) {
     refreshBtn.addEventListener('click', () => {
+      if (state.viewMode === 'live') {
+        fetchLiveStatus(false);
+        return;
+      }
       state.detailCache.clear();
       loadStats(state.range, state.granularity, state.selectedDay);
       loadQuota();
