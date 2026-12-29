@@ -76,7 +76,9 @@ Antigravity automatically discovers the plugin without a restart (or refresh `to
 
 ## Data Sources & Metrics
 
-1. **Tokens & Prompt Cache** (read-only `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript.jsonl`)
+1. **Tokens & Prompt Cache** (read-only across App, CLI, ACP, and Orca `agy-sessions`)
+   - Scans `~/.gemini/antigravity/brain`, `~/.gemini/antigravity-cli/brain`, `~/.gemini/antigravity-acp/brain`, and Orca worker sandboxes (`~/Library/Application Support/orca/agy-sessions` on macOS, `~/.config/orca/agy-sessions` on Linux, `%APPDATA%\orca\agy-sessions` on Windows; override via `ANTIGRAVITY_ORCA_SESSIONS_DIR`).
+   - Labels non-App sessions with `CLI`, `ACP`, or `ORCA` badges in the conversation list.
    - In `transcript.jsonl`, `input_tokens` **excludes** `cache_read_tokens`:
      - `Total Prompt = input_tokens + cache_read_tokens`
      - `Cache Hit Rate = cache_read_tokens / (input_tokens + cache_read_tokens)`

@@ -76,7 +76,9 @@ npm install --omit=dev
 
 ## 数据来源与口径说明
 
-1. **Token 与缓存命中**（只读 `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript.jsonl`）
+1. **Token 与缓存命中**（只读覆盖 App / CLI / ACP / Orca `agy-sessions`）
+   - 自动扫描 `~/.gemini/antigravity/brain`、`~/.gemini/antigravity-cli/brain`、`~/.gemini/antigravity-acp/brain` 以及 Orca worker 沙箱（macOS `~/Library/Application Support/orca/agy-sessions`、Linux `~/.config/orca/agy-sessions`、Windows `%APPDATA%\orca\agy-sessions`，支持 `ANTIGRAVITY_ORCA_SESSIONS_DIR` 覆盖）。
+   - 在会话列表中自动为非桌面端会话标注 `CLI`、`ACP`、`ORCA` 徽章。
    - 在 `transcript.jsonl` 中，`input_tokens` **不包含** `cache_read_tokens`：
      - `总输入 = input_tokens + cache_read_tokens`
      - `缓存命中率 = cache_read_tokens / (input_tokens + cache_read_tokens)`

@@ -7,7 +7,7 @@ import os from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { loadConversationTitles, loadGenMetrics, pruneGenMetricsCache } from './gen-metrics.mjs';
+import { loadConversationTitleFromRoot, loadConversationTitles, loadGenMetrics, pruneGenMetricsCache } from './gen-metrics.mjs';
 import { computeStepCost, getModelPricing, getQuotaGroupKey } from './pricing.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -19,6 +19,16 @@ const EXTRA_BRAIN_DIRS = [
   path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain'),
   path.join(os.homedir(), '.gemini', 'antigravity-acp', 'brain'),
 ];
+const ORCA_AGY_SESSIONS_DIR =
+  process.env.ANTIGRAVITY_ORCA_SESSIONS_DIR ||
+  (process.platform === 'darwin'
+    ? path.join(os.homedir(), 'Library', 'Application Support', 'orca', 'agy-sessions')
+    : process.platform === 'win32'
+      ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'orca', 'agy-sessions')
+      : path.join(os.homedir(), '.config', 'orca', 'agy-sessions'));
+
+let orcaEntriesCache = { ts: 0, dirMtimeMs: 0, entries: [] };
+const convMetaMap = new Map();
 const HTML_PATH = process.env.TOKEN_MONITOR_HTML || path.join(__dirname, 'ui', 'dashboard.html');
 const AGY_BIN = process.env.AGY_BIN || path.join(os.homedir(), '.local', 'bin', 'agy');
 const CALIBRATION_PATH = path.join(__dirname, '.quota-calibration.json');
@@ -105,23 +115,124 @@ function parseTranscriptFile(convId, filePath) {
   return entry;
 }
 
+function getSurfaceForDir(dir) {
+  if (dir.includes('antigravity-cli')) return 'cli';
+  if (dir.includes('antigravity-acp')) return 'acp';
+  return 'app';
+}
+
+function getOrcaTranscriptEntries() {
+  if (!fs.existsSync(ORCA_AGY_SESSIONS_DIR)) return [];
+  const now = Date.now();
+  let dirMtimeMs = 0;
+  try {
+    dirMtimeMs = fs.statSync(ORCA_AGY_SESSIONS_DIR).mtimeMs;
+  } catch {
+    return [];
+  }
+  if (orcaEntriesCache.dirMtimeMs === dirMtimeMs && now - orcaEntriesCache.ts < 15_000) {
+    return orcaEntriesCache.entries;
+  }
+
+  const out = [];
+  let sessionDirs;
+  try {
+    sessionDirs = fs.readdirSync(ORCA_AGY_SESSIONS_DIR, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  for (const sEnt of sessionDirs) {
+    if (!sEnt.isDirectory()) continue;
+    const rootDir = path.join(ORCA_AGY_SESSIONS_DIR, sEnt.name);
+    const brainDir = path.join(rootDir, 'brain');
+    if (!fs.existsSync(brainDir)) continue;
+    let convDirs;
+    try {
+      convDirs = fs.readdirSync(brainDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const cEnt of convDirs) {
+      if (!cEnt.isDirectory()) continue;
+      const convId = cEnt.name;
+      const logPath = path.join(brainDir, convId, '.system_generated', 'logs', 'transcript.jsonl');
+      if (!fs.existsSync(logPath)) continue;
+      out.push({ convId, logPath, rootDir, surface: 'orca' });
+    }
+  }
+  orcaEntriesCache = { ts: now, dirMtimeMs, entries: out };
+  return out;
+}
+
+function listAllTranscriptEntries() {
+  const seenIds = new Set();
+  const result = [];
+  for (const dir of EXTRA_BRAIN_DIRS) {
+    if (!fs.existsSync(dir)) continue;
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    const surface = getSurfaceForDir(dir);
+    const rootDir = path.dirname(dir);
+    for (const ent of entries) {
+      if (!ent.isDirectory()) continue;
+      const convId = ent.name;
+      if (seenIds.has(convId)) continue;
+      const logPath = path.join(dir, convId, '.system_generated', 'logs', 'transcript.jsonl');
+      if (!fs.existsSync(logPath)) continue;
+      seenIds.add(convId);
+      const item = { convId, logPath, rootDir, surface };
+      convMetaMap.set(convId, item);
+      result.push(item);
+    }
+  }
+  for (const item of getOrcaTranscriptEntries()) {
+    if (seenIds.has(item.convId)) continue;
+    seenIds.add(item.convId);
+    convMetaMap.set(item.convId, item);
+    result.push(item);
+  }
+  return result;
+}
+
+function findTranscriptEntry(convId) {
+  const cached = convMetaMap.get(convId);
+  if (cached && fs.existsSync(cached.logPath)) return cached;
+  for (const dir of EXTRA_BRAIN_DIRS) {
+    const logPath = path.join(dir, convId, '.system_generated', 'logs', 'transcript.jsonl');
+    if (fs.existsSync(logPath)) {
+      const item = { convId, logPath, rootDir: path.dirname(dir), surface: getSurfaceForDir(dir) };
+      convMetaMap.set(convId, item);
+      return item;
+    }
+  }
+  for (const item of getOrcaTranscriptEntries()) {
+    if (item.convId === convId) {
+      convMetaMap.set(convId, item);
+      return item;
+    }
+  }
+  return null;
+}
+
 function loadAllTranscripts() {
-  if (!fs.existsSync(BRAIN_DIR)) return [];
-  const entries = fs.readdirSync(BRAIN_DIR, { withFileTypes: true });
+  const entries = listAllTranscriptEntries();
   const liveIds = new Set();
   const conversations = [];
 
   const titles = loadConversationTitles();
-  for (const ent of entries) {
-    if (!ent.isDirectory()) continue;
-    const convId = ent.name;
-    const logPath = path.join(BRAIN_DIR, convId, '.system_generated', 'logs', 'transcript.jsonl');
-    if (!fs.existsSync(logPath)) continue;
+  for (const { convId, logPath, rootDir, surface } of entries) {
     liveIds.add(convId);
     const parsed = parseTranscriptFile(convId, logPath);
     if (parsed.steps.length > 0) {
-      const displayTitle = titles.get(convId) || parsed.title || convId.slice(0, 8);
-      conversations.push({ convId, ...parsed, title: displayTitle });
+      const surfaceTitle = surface === 'orca'
+        ? loadConversationTitleFromRoot(rootDir, convId)
+        : titles.get(convId);
+      const displayTitle = surfaceTitle || parsed.title || convId.slice(0, 8);
+      conversations.push({ convId, surface, rootDir, ...parsed, title: displayTitle });
     }
   }
 
@@ -132,8 +243,9 @@ function loadAllTranscripts() {
   return conversations;
 }
 
-function attachLatencyMetrics(convId, steps) {
-  const gen = loadGenMetrics(convId);
+function attachLatencyMetrics(convId, steps, rootDir = null) {
+  const preferredRoot = rootDir || convMetaMap.get(convId)?.rootDir || null;
+  const gen = loadGenMetrics(convId, preferredRoot);
   if (!gen) return steps;
   const byTokSig = new Map();
   for (const e of gen.entries) {
@@ -357,6 +469,7 @@ function computeStats(range = '7d', granularity, day) {
       const promptTotal = cIn + cCache;
       convSummaries.push({
         convId: conv.convId,
+        surface: conv.surface || 'app',
         title: conv.title,
         lastTs,
         calls: cCalls,
@@ -428,16 +541,19 @@ function computeStats(range = '7d', granularity, day) {
 }
 
 function getConversationDetail(convId) {
-  const logPath = path.join(BRAIN_DIR, convId, '.system_generated', 'logs', 'transcript.jsonl');
-  if (fs.existsSync(logPath)) {
-    parseTranscriptFile(convId, logPath);
+  const found = findTranscriptEntry(convId);
+  if (found) {
+    parseTranscriptFile(convId, found.logPath);
   }
   const entry = transcriptCache.get(convId);
   if (!entry) {
-    return { convId, title: convId.slice(0, 8), steps: [], summary: null };
+    return { convId, title: convId.slice(0, 8), surface: found?.surface || 'app', steps: [], summary: null };
   }
-  const stepsWithLatency = attachLatencyMetrics(convId, entry.steps);
-  const titles = loadConversationTitles();
+  const stepsWithLatency = attachLatencyMetrics(convId, entry.steps, found?.rootDir || null);
+  const surfaceTitle = found?.surface === 'orca'
+    ? loadConversationTitleFromRoot(found.rootDir, convId)
+    : loadConversationTitles().get(convId);
+  const resolvedTitle = surfaceTitle || entry.title;
   const cLat = makeLatencyAcc();
   let cIn = 0;
   let cCache = 0;
@@ -489,12 +605,13 @@ function getConversationDetail(convId) {
   });
 
   const promptTotal = cIn + cCache;
-  return {
-    convId,
-    title: titles.get(convId) || entry.title,
-    summary: {
+    return {
       convId,
-      title: titles.get(convId) || entry.title,
+      title: resolvedTitle,
+      summary: {
+        convId,
+        surface: found?.surface || 'app',
+        title: resolvedTitle,
       lastTs,
       calls: steps.length,
       userCalls: cUser,
@@ -518,20 +635,15 @@ function getLiveStatus(selectedModel) {
   const filterModel = selectedModel && selectedModel !== '__all__' ? selectedModel : null;
   const newestList = [];
 
-  if (fs.existsSync(BRAIN_DIR)) {
-    const entries = fs.readdirSync(BRAIN_DIR, { withFileTypes: true });
-    for (const ent of entries) {
-      if (!ent.isDirectory()) continue;
-      const logPath = path.join(BRAIN_DIR, ent.name, '.system_generated', 'logs', 'transcript.jsonl');
-      try {
-        const s = fs.statSync(logPath);
-        newestList.push({ convId: ent.name, mtimeMs: s.mtimeMs });
-      } catch {
-        continue;
-      }
+  for (const { convId, logPath } of listAllTranscriptEntries()) {
+    try {
+      const s = fs.statSync(logPath);
+      newestList.push({ convId, mtimeMs: s.mtimeMs });
+    } catch {
+      continue;
     }
-    newestList.sort((a, b) => b.mtimeMs - a.mtimeMs);
   }
+  newestList.sort((a, b) => b.mtimeMs - a.mtimeMs);
 
   if (newestList.length === 0) {
     return { ok: false, active: null, models: [] };

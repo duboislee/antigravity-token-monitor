@@ -9,7 +9,7 @@ const app = new App({ name: 'Token Monitor', version: '1.0.0' }, {});
 const I18N = {
   zh: {
     title: 'Token & 缓存监控',
-    subtitlePrefix: '只读 transcript.jsonl + conversations/*.db',
+    subtitlePrefix: '只读 App / CLI / Orca 本地日志',
     updatedAt: (t) => `更新于 ${t}`,
     waitingData: '等待数据',
     viewOverview: '总览',
@@ -166,7 +166,7 @@ const I18N = {
   },
   en: {
     title: 'Token & Cache Monitor',
-    subtitlePrefix: 'Read-only transcript.jsonl + conversations/*.db',
+    subtitlePrefix: 'Read-only App / CLI / Orca local logs',
     updatedAt: (t) => `Updated ${t}`,
     waitingData: 'Waiting for data',
     viewOverview: 'Overview',
@@ -784,11 +784,18 @@ function renderConvItemHtml(c) {
   const tr = L();
   const isExpanded = state.expandedConvId === c.convId;
   const isRefreshing = state.detailLoadingId === c.convId;
+  const surfaceBadge = c.surface === 'cli'
+    ? '<span class="badge trig-sys" style="margin-right:6px">CLI</span>'
+    : c.surface === 'orca'
+      ? '<span class="badge trig-user" style="margin-right:6px">ORCA</span>'
+      : c.surface === 'acp'
+        ? '<span class="badge trig-sys" style="margin-right:6px">ACP</span>'
+        : '';
   return `
     <div class="conv-item ${isExpanded ? 'expanded' : ''}" data-conv-item="${esc(c.convId)}">
       <div class="conv-row" role="button" tabindex="0" data-conv-id="${esc(c.convId)}">
         <div class="conv-main">
-          <div class="conv-title">${esc(c.title)}</div>
+          <div class="conv-title">${surfaceBadge}${esc(c.title)}</div>
           <div class="conv-sub">
             <span>${esc(fmtTime(c.lastTs))}</span>
             <span>· ${tr.callsCount(c.calls)}${typeof c.userCalls === 'number' ? ` (${tr.convCallsSplit(c.userCalls, c.autoCalls ?? (c.calls - c.userCalls))})` : ''}</span>

@@ -6,9 +6,19 @@ import { DatabaseSync } from 'node:sqlite';
 const CONVERSATIONS_DIR =
   process.env.ANTIGRAVITY_CONVERSATIONS_DIR ||
   path.join(os.homedir(), '.gemini', 'antigravity', 'conversations');
+const CONVERSATIONS_DIRS = [
+  CONVERSATIONS_DIR,
+  path.join(os.homedir(), '.gemini', 'antigravity-cli', 'conversations'),
+  path.join(os.homedir(), '.gemini', 'antigravity-acp', 'conversations'),
+];
 const SUMMARIES_DB =
   process.env.ANTIGRAVITY_SUMMARIES_DB ||
   path.join(os.homedir(), '.gemini', 'antigravity', 'conversation_summaries.db');
+const SUMMARIES_DBS = [
+  SUMMARIES_DB,
+  path.join(os.homedir(), '.gemini', 'antigravity-cli', 'conversation_summaries.db'),
+  path.join(os.homedir(), '.gemini', 'antigravity-acp', 'conversation_summaries.db'),
+];
 
 // Keyed by convId -> { sig, entries, byLastStepIndex }
 const dbCache = new Map();
@@ -160,9 +170,22 @@ function getFileSig(filePath) {
   return sig;
 }
 
-export function loadGenMetrics(convId) {
-  const dbPath = path.join(CONVERSATIONS_DIR, `${convId}.db`);
-  if (!fs.existsSync(dbPath)) return null;
+export function loadGenMetrics(convId, preferredRoot = null) {
+  let dbPath = null;
+  if (preferredRoot) {
+    const candidate = path.join(preferredRoot, 'conversations', `${convId}.db`);
+    if (fs.existsSync(candidate)) dbPath = candidate;
+  }
+  if (!dbPath) {
+    for (const dir of CONVERSATIONS_DIRS) {
+      const candidate = path.join(dir, `${convId}.db`);
+      if (fs.existsSync(candidate)) {
+        dbPath = candidate;
+        break;
+      }
+    }
+  }
+  if (!dbPath) return null;
 
   const sig = getFileSig(dbPath);
   const cached = dbCache.get(convId);
@@ -208,16 +231,21 @@ export function pruneGenMetricsCache(liveIds) {
   }
 }
 
-export function loadConversationTitles() {
-  if (!fs.existsSync(SUMMARIES_DB)) return new Map();
-  const sig = getFileSig(SUMMARIES_DB);
-  if (titlesCache.sig === sig && titlesCache.map.size > 0) return titlesCache.map;
+const rootTitlesCache = new Map();
 
+export function loadConversationTitleFromRoot(rootDir, convId) {
+  if (!rootDir || !convId) return '';
+  const dbPath = path.join(rootDir, 'conversation_summaries.db');
+  if (!fs.existsSync(dbPath)) return '';
+  const sig = getFileSig(dbPath);
+  const cached = rootTitlesCache.get(dbPath);
+  if (cached && cached.sig === sig) return cached.map.get(convId) || '';
+
+  const map = new Map();
   let db;
   try {
-    db = new DatabaseSync(SUMMARIES_DB, { readOnly: true });
+    db = new DatabaseSync(dbPath, { readOnly: true });
     const rows = db.prepare('SELECT conversation_id, title, agent_name FROM conversation_summaries').all();
-    const map = new Map();
     for (const r of rows) {
       if (!r.conversation_id) continue;
       const t = (r.title || '').trim();
@@ -225,10 +253,8 @@ export function loadConversationTitles() {
       if (t) map.set(r.conversation_id, t);
       else if (agent) map.set(r.conversation_id, agent);
     }
-    titlesCache = { sig, map };
-    return map;
   } catch {
-    return titlesCache.map;
+    // skip unreadable summaries db
   } finally {
     if (db) {
       try {
@@ -238,4 +264,41 @@ export function loadConversationTitles() {
       }
     }
   }
+  rootTitlesCache.set(dbPath, { sig, map });
+  return map.get(convId) || '';
+}
+
+export function loadConversationTitles() {
+  const existingDbs = SUMMARIES_DBS.filter((p) => fs.existsSync(p));
+  if (existingDbs.length === 0) return new Map();
+  const sig = existingDbs.map((p) => `${p}=>${getFileSig(p)}`).join('||');
+  if (titlesCache.sig === sig && titlesCache.map.size > 0) return titlesCache.map;
+
+  const map = new Map();
+  for (const dbPath of existingDbs) {
+    let db;
+    try {
+      db = new DatabaseSync(dbPath, { readOnly: true });
+      const rows = db.prepare('SELECT conversation_id, title, agent_name FROM conversation_summaries').all();
+      for (const r of rows) {
+        if (!r.conversation_id || map.has(r.conversation_id)) continue;
+        const t = (r.title || '').trim();
+        const agent = (r.agent_name || '').trim();
+        if (t) map.set(r.conversation_id, t);
+        else if (agent) map.set(r.conversation_id, agent);
+      }
+    } catch {
+      // skip unreadable summaries db
+    } finally {
+      if (db) {
+        try {
+          db.close();
+        } catch {
+          // ignore close errors on read-only handle
+        }
+      }
+    }
+  }
+  titlesCache = { sig, map };
+  return map;
 }
