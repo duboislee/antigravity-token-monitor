@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://github.com/duboislee/antigravity-token-monitor/releases"><img src="https://img.shields.io/github/v/release/duboislee/antigravity-token-monitor?label=release&color=2B7FFF" alt="Release"></a>
   <img src="https://img.shields.io/static/v1?label=Node.js&message=%3E%3D%2022.13.0&color=339933&logo=nodedotjs&logoColor=white" alt="Node.js >= 22.13.0">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/duboislee/antigravity-token-monitor?color=10B981" alt="MIT License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/static/v1?label=license&message=MITNC-1.0&color=dc2626" alt="MIT + No Claude 协议 (MITNC-1.0)"></a>
   <a href="https://github.com/duboislee/antigravity-token-monitor/stargazers"><img src="https://img.shields.io/github/stars/duboislee/antigravity-token-monitor?style=social" alt="GitHub Stars"></a>
 </p>
 
@@ -118,6 +118,6 @@ npm run build   # 使用 esbuild 将 src/app.js + src/template.html 打包为 ui
 
 直接删除 `~/.gemini/config/plugins/token-monitor` 并在 Antigravity 设置中禁用或移除即可，无任何系统级自启项或客户端残留。
 
-## 开源协议
+## 协议
 
-[MIT License](LICENSE) © 2026 duboislee
+[MIT + No Claude License (MITNC-1.0)](LICENSE) © 2026 duboislee（源码可用自定义协议，非 OSI 开源协议）
